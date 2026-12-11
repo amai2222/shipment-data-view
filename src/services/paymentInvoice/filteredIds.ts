@@ -16,32 +16,43 @@ export const MAX_COLLECT_PAGES = 500;
 export interface FilteredRow {
   id?: string;
   request_id?: string | null;
+  request_number?: string | null;
   status?: string | null;
+  partner_id?: string | null;
 }
 
 export interface CollectOptions {
   /** 只保留这些状态的申请单；为空表示不按状态过滤 */
   statuses: string[];
+  /** 取哪个字段作为返回值：付款申请默认 request_id，开票申请默认 id；批量审批开票申请需要 request_number */
+  key?: 'request_id' | 'id' | 'request_number';
 }
+
+/** partnerIds：取到的申请单涉及的合作方 id（去重），合并申请时用来校验是否同一合作方 */
+export interface CollectResult { ids: string[]; partnerIds: string[]; error: unknown }
 
 export type PageFetcher = (offset: number, limit: number) => Promise<{ rows: FilteredRow[]; error: unknown }>;
 
-async function collect(fetchPage: PageFetcher, options: CollectOptions): Promise<{ ids: string[]; error: unknown }> {
+async function collect(fetchPage: PageFetcher, options: CollectOptions): Promise<{ ids: string[]; partnerIds: string[]; error: unknown }> {
   const ids = new Set<string>();
+  const partnerIds = new Set<string>();
+
   let offset = 0;
   for (let page = 0; page < MAX_COLLECT_PAGES; page++) {
     const { rows, error } = await fetchPage(offset, COLLECT_PAGE_SIZE);
-    if (error) return { ids: [], error };
+    if (error) return { ids: [], partnerIds: [], error };
     for (const row of rows) {
       if (options.statuses.length > 0 && !options.statuses.includes(row.status || '')) continue;
-      const id = row.request_id || row.id;
+      const id = options.key ? row[options.key] : (row.request_id || row.id);
       if (id) ids.add(id);
+      if (row.partner_id) partnerIds.add(row.partner_id);
     }
     offset += rows.length;
-    if (rows.length < COLLECT_PAGE_SIZE) return { ids: [...ids], error: null };
+    if (rows.length < COLLECT_PAGE_SIZE) return { ids: [...ids], partnerIds: [...partnerIds], error: null };
   }
   return {
     ids: [],
+    partnerIds: [],
     error: new Error(`筛选结果超过 ${MAX_COLLECT_PAGES * COLLECT_PAGE_SIZE} 条，请缩小筛选范围后再操作`),
   };
 }
@@ -51,7 +62,7 @@ export async function collectFilteredPaymentRequestIds(
   client: RpcCapableClient,
   args: Record<string, unknown>,
   options: CollectOptions,
-): Promise<{ ids: string[]; error: unknown }> {
+): Promise<CollectResult> {
   return collect(
     async (offset, limit) => {
       const { data, error } = await getPaymentRequestsFiltered(client, { ...args, p_limit: limit, p_offset: offset });
@@ -66,7 +77,7 @@ export async function collectFilteredInvoiceRequestIds(
   client: RpcCapableClient,
   args: Record<string, unknown>,
   options: CollectOptions,
-): Promise<{ ids: string[]; error: unknown }> {
+): Promise<CollectResult> {
   return collect(
     async (offset, limit) => {
       const { data, error } = await getInvoiceRequestsFiltered(client, {

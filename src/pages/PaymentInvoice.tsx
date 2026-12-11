@@ -2,6 +2,7 @@
 // 描述: 开票审核页面 - 完全复制自PaymentAudit，将付款逻辑改为开票逻辑
 
 import { useState, useEffect, useCallback, useMemo, Fragment } from 'react';
+import { useKnownRows } from '@/hooks/useKnownRows';
 import type { MouseEvent } from 'react';
 import { relaxedSupabase as supabase } from '@/lib/supabase-helpers';
 import * as paymentApi from '@/services/paymentInvoiceApi';
@@ -130,12 +131,6 @@ interface InvoiceRequestDetail {
 }
 
 // RPC函数返回值类型
-interface VoidInvoiceRequestResult {
-  success: boolean;
-  message?: string;
-  affected_records?: number;
-}
-
 interface VoidAndDeleteInvoiceRequestsResult {
   success: boolean;
   message?: string;
@@ -163,6 +158,8 @@ const toNullIfEmpty = (value: string | null | undefined): string | null => {
 
 export default function InvoiceAudit() {
   const [requests, setRequests] = useState<InvoiceRequest[]>([]);
+  // 勾选集合跨页保留，这里记住加载过的行，批量操作按勾选 id 全量取行
+  const knownRows = useKnownRows<InvoiceRequest>();
   const [loading, setLoading] = useState(true);
   const [exportingId, setExportingId] = useState<string | null>(null);
   const { toast } = useToast();
@@ -351,6 +348,29 @@ export default function InvoiceAudit() {
         overdue_days: item.overdue_days,  // 逾期天数
         reconciliation_status: item.reconciliation_status,  // 对账状态
       })));
+      knownRows.remember(requestsData.map(item => ({
+        id: item.id,
+        created_at: item.created_at,
+        request_number: item.request_number,
+        status: item.status as InvoiceRequest['status'],
+        remarks: item.remarks,
+        logistics_record_ids: [],
+        record_count: item.record_count || 0,
+        total_amount: item.total_amount,
+        invoicing_partner_id: item.invoicing_partner_id,  // ✅ 关键字段
+        partner_name: item.partner_name,
+        partner_full_name: item.partner_full_name,
+        invoicing_partner_full_name: item.invoicing_partner_full_name,
+        invoicing_partner_tax_number: item.invoicing_partner_tax_number,
+        tax_number: item.tax_number,
+        invoice_number: item.invoice_number,
+        loading_date_range: item.loading_date_range,      // ✅ 新增字段
+        total_payable_cost: item.total_payable_cost,       // ✅ 新增字段
+        total_received_amount: item.total_received_amount || 0,  // 累计收款金额
+        payment_due_date: item.payment_due_date,  // 收款期限
+        overdue_days: item.overdue_days,  // 逾期天数
+        reconciliation_status: item.reconciliation_status,  // 对账状态
+      })));
       
       // 设置总数和总页数
       if (requestsData.length > 0) {
@@ -494,7 +514,7 @@ export default function InvoiceAudit() {
 
   // 批量审批功能
   const handleBatchApprove = async () => {
-    if (selection.selectedIds.size === 0) {
+    if (selection.mode === 'none' && selection.selectedIds.size === 0) {
       toast({ title: "提示", description: "请先选择要审批的开票申请", variant: "destructive" });
       return;
     }
@@ -503,10 +523,27 @@ export default function InvoiceAudit() {
     setBatchOperation('approve');
     
     try {
-      const selectedRequestNumbers = Array.from(selection.selectedIds).map(id => {
+      let selectedRequestNumbers: string[];
+      if (selection.mode === 'all_filtered') {
+        // "选择全部"时按列表当前筛选条件取全部待审核申请单，只作用于筛选结果之内
+        const { ids, error: fetchError } = await collectFilteredInvoiceRequestIds(supabase, buildListFilterArgs(), {
+          statuses: ['Pending'],
+          key: 'request_number',
+        });
+        if (fetchError) throw fetchError;
+        selectedRequestNumbers = ids;
+      } else {
+        selectedRequestNumbers = Array.from(selection.selectedIds).map(id => {
         const req = requests.find(r => r.id === id);
         return req?.request_number;
       }).filter(Boolean) as string[];
+      }
+      if (selectedRequestNumbers.length === 0) {
+        toast({ title: "提示", description: "没有可审批的待审核申请单" });
+        setIsBatchOperating(false);
+        setBatchOperation(null);
+        return;
+      }
 
       // 调用批量审批函数
       const { data, error } = await paymentApi.batchApproveInvoiceRequests(supabase, {
@@ -556,18 +593,30 @@ export default function InvoiceAudit() {
 
   // 批量取消审批（回滚到待审批状态）- 只对已审批待开票状态起作用
   const handleBatchRollbackApproval = async () => {
-    if (selection.selectedIds.size === 0) return;
+    if (selection.mode === 'none' && selection.selectedIds.size === 0) return;
     
     setIsBatchOperating(true);
     try {
+      let requestIds: string[];
+      let skippedCount = 0;
+      if (selection.mode === 'all_filtered') {
+        // 只处理已审批待开票状态；按列表当前筛选条件取全部页，不作用到筛选结果之外
+        const { ids, error: fetchError } = await collectFilteredInvoiceRequestIds(supabase, buildListFilterArgs(), {
+          statuses: ['Approved'],
+        });
+        if (fetchError) throw fetchError;
+        requestIds = ids;
+      } else {
       const selectedIds = Array.from(selection.selectedIds);
-      const selectedReqs = requests.filter(r => selectedIds.includes(r.id));
+        const selectedReqs = knownRows.pick(selectedIds);
       
       // 只处理已审批待开票状态的申请单
       const approvedReqs = selectedReqs.filter(r => r.status === 'Approved');
-      const skippedCount = selectedReqs.length - approvedReqs.length;
+        skippedCount = selectedReqs.length - approvedReqs.length;
+        requestIds = approvedReqs.map(r => r.id);
+      }
       
-      if (approvedReqs.length === 0) {
+      if (requestIds.length === 0) {
         toast({ 
           title: "提示", 
           description: "没有选择任何已审批待开票的申请单。批量取消审批只对\"已审批待开票\"状态有效。" 
@@ -577,7 +626,6 @@ export default function InvoiceAudit() {
       }
 
       // 调用批量取消审批RPC函数（性能优化）
-      const requestIds = approvedReqs.map(r => r.id);
       const { data, error } = await paymentApi.batchRollbackInvoiceApproval(supabase, {
         p_request_ids: requestIds
       });
@@ -1639,72 +1687,6 @@ export default function InvoiceAudit() {
     });
   }, [requests]);
 
-  // 一键回滚功能已移除（参考付款流程）
-  // 旧的handleRollbackRequests函数
-  const handleRollbackRequests_REMOVED = async () => {
-    setIsCancelling(true);
-    try {
-      let idsToRollback: string[] = [];
-      if (selection.mode === 'all_filtered') {
-        // 只选择待审核和已审批待开票；按列表当前筛选条件取全部页，不作用到筛选结果之外
-        const { ids, error: fetchError } = await collectFilteredInvoiceRequestIds(supabase, buildListFilterArgs(), {
-          statuses: ['Pending', 'Approved'],
-        });
-        if (fetchError) throw fetchError;
-        idsToRollback = ids;
-      } else {
-        const selectedReqs = requests.filter(r => selection.selectedIds.has(r.id) && ['Pending', 'Approved'].includes(r.status));
-        idsToRollback = selectedReqs.map(r => r.id);
-      }
-
-      if (idsToRollback.length === 0) {
-        toast({ title: "提示", description: "没有选择任何可回滚的申请单（仅\"待审核\"和\"已审批\"状态可回滚）。" });
-        setIsCancelling(false);
-        return;
-      }
-
-      // 逐个调用 void_invoice_request（保留记录）
-      let successCount = 0;
-      let failCount = 0;
-      
-      for (const requestId of idsToRollback) {
-        try {
-          const { data, error } = await paymentApi.voidInvoiceRequest(supabase, {
-            p_request_id: requestId,
-            p_void_reason: '批量回滚'
-          });
-          
-          if (error) throw error;
-          
-          const result = data as VoidInvoiceRequestResult;
-          if (result?.success) {
-            successCount++;
-          } else {
-            failCount++;
-          }
-        } catch (err) {
-          console.error(`回滚申请单 ${requestId} 失败:`, err);
-          failCount++;
-        }
-      }
-
-      if (successCount > 0) {
-        toast({
-          title: "回滚完成",
-          description: `成功回滚 ${successCount} 个申请单的运单状态${failCount > 0 ? `，失败 ${failCount} 个` : ''}。申请单记录已保留，状态标记为已作废。`,
-        });
-      }
-      
-      setSelection({ mode: 'none', selectedIds: new Set() });
-      fetchInvoiceRequests();
-    } catch (error) {
-      console.error("批量回滚申请失败:", error);
-      toast({ title: "错误", description: `操作失败: ${(error as Error).message}`, variant: "destructive" });
-    } finally {
-      setIsCancelling(false);
-    }
-  };
-
   // 一键作废功能（删除申请单记录和回滚运单状态）- 跳过已开票
   const handleDeleteRequests = async () => {
     setIsCancelling(true);
@@ -1720,7 +1702,7 @@ export default function InvoiceAudit() {
         if (fetchError) throw fetchError;
         idsToDelete = ids;
       } else {
-        const selectedReqs = requests.filter(r => selection.selectedIds.has(r.id));
+        const selectedReqs = knownRows.pick(selection.selectedIds);
         // 统计跳过的已开票申请单
         skippedCompleted = selectedReqs.filter(r => r.status === 'Completed').length;
         // 只作废待审核和已审批待开票状态的
@@ -2085,16 +2067,16 @@ export default function InvoiceAudit() {
               <Receipt className="h-5 w-5 text-primary" />
               申请单列表
             </CardTitle>
-            {hasButtonAccess('finance.approve_payment') && selection.selectedIds.size > 0 && (
+            {hasButtonAccess('finance.approve_payment') && selectionCount > 0 && (
               <div className="flex items-center gap-2">
                 <span className="text-sm text-muted-foreground">
-                  已选择 {selection.selectedIds.size} 个申请单
+                  已选择 {selectionCount} 个申请单
                 </span>
                 
                 {/* 批量审批按钮 - 绿色 */}
                 <ConfirmDialog
                   title="确认批量审批"
-                  description={`确定要批量审批选中的 ${selection.selectedIds.size} 个开票申请吗？审批后申请单状态将变为"已审批"。`}
+                  description={`确定要批量审批选中的 ${selectionCount} 个开票申请吗？审批后申请单状态将变为"已审批"。`}
                   onConfirm={handleBatchApprove}
                 >
                 <Button
@@ -2111,7 +2093,7 @@ export default function InvoiceAudit() {
                 {/* 批量取消审批按钮 - 橙色 */}
                 <ConfirmDialog
                   title="确认批量取消审批"
-                  description={`确定要批量取消审批选中的 ${selection.selectedIds.size} 个开票申请吗？此操作将把已审批的申请单状态回滚为待审批。`}
+                  description={`确定要批量取消审批选中的 ${selectionCount} 个开票申请吗？此操作将把已审批的申请单状态回滚为待审批。`}
                   onConfirm={handleBatchRollbackApproval}
                 >
                     <Button 

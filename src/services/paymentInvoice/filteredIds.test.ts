@@ -33,6 +33,7 @@ describe('collectFilteredPaymentRequestIds', () => {
     expect(result.error).toBeNull();
     expect(result.ids).toHaveLength(249);
     expect(result.ids).not.toContain('req-3');
+    expect(result.partnerIds).toEqual([]);
   });
 
   it('筛选参数原样透传，不会被替换成只按状态查', async () => {
@@ -103,5 +104,23 @@ describe('collectFilteredInvoiceRequestIds', () => {
     const result = await collectFilteredInvoiceRequestIds(client, {}, { statuses: [] });
 
     expect(result.ids).toEqual([]);
+  });
+});
+
+describe('collect 的 key 与 partnerIds', () => {
+  it('按指定字段取值（开票申请按申请单号）', async () => {
+    rpc.mockResolvedValue({ data: { records: [{ id: 'a1', request_number: 'INV-1', status: 'Pending' }, { id: 'a2', request_number: 'INV-2', status: 'Approved' }] }, error: null });
+
+    const result = await collectFilteredInvoiceRequestIds(client, {}, { statuses: ['Pending'], key: 'request_number' });
+
+    expect(result.ids).toEqual(['INV-1']);
+  });
+
+  it('汇总去重后的合作方 id', async () => {
+    rpc.mockResolvedValue({ data: { records: [{ id: 'r1', request_number: 'I-1', status: 'Pending', partner_id: 'pt-1' }, { id: 'r2', request_number: 'I-2', status: 'Pending', partner_id: 'pt-1' }, { id: 'r3', request_number: 'I-3', status: 'Pending', partner_id: 'pt-2' }] }, error: null });
+
+    const result = await collectFilteredInvoiceRequestIds(client, {}, { statuses: [] });
+
+    expect(result.partnerIds).toEqual(['pt-1', 'pt-2']);
   });
 });

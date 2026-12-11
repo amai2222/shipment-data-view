@@ -6,6 +6,7 @@
 //       并修复了之前因传输失败导致的灾难性代码截断问题。
 
 import { useState, useEffect, useCallback, useMemo, Fragment } from 'react';
+import { useKnownRows } from '@/hooks/useKnownRows';
 import type { MouseEvent } from 'react';
 import { relaxedSupabase as supabase } from '@/lib/supabase-helpers';
 import * as paymentApi from '@/services/paymentInvoiceApi';
@@ -83,6 +84,8 @@ interface SelectionState { mode: 'none' | 'all_filtered'; selectedIds: Set<strin
 
 export default function PaymentRequestsList() {
   const [requests, setRequests] = useState<PaymentRequest[]>([]);
+  // 勾选集合跨页保留，这里记住加载过的行，批量操作按勾选 id 全量取行
+  const knownRows = useKnownRows<PaymentRequest>();
   const [loading, setLoading] = useState(true);
   const [exportingId, setExportingId] = useState<string | null>(null);
   const { toast } = useToast();
@@ -323,6 +326,7 @@ export default function PaymentRequestsList() {
       );
       
       setRequests(requestsWithTotals);
+      knownRows.remember(requestsWithTotals);
     } catch (error) {
       console.error("加载付款申请列表失败:", error);
       toast({ title: "错误", description: `加载付款申请列表失败: ${error instanceof Error ? error.message : '未知错误'}`, variant: "destructive" });
@@ -469,7 +473,7 @@ export default function PaymentRequestsList() {
       return;
     }
 
-    if (selection.selectedIds.size === 0) {
+    if (selection.mode === 'none' && selection.selectedIds.size === 0) {
       toast({ title: "提示", description: "请先选择要付款的申请单", variant: "destructive" });
       return;
     }
@@ -478,7 +482,24 @@ export default function PaymentRequestsList() {
     setBatchOperation('pay');
     
     try {
-      const selectedRequestIds = Array.from(selection.selectedIds);
+      // 后端按申请单号（request_id，形如 FKD20261212-001）匹配，不是表主键 uuid
+      let selectedRequestIds: string[];
+      if (selection.mode === 'all_filtered') {
+        // "选择全部"时按列表当前筛选条件取全部已审批待支付的申请单，只作用于筛选结果之内
+        const { ids, error: fetchError } = await collectFilteredPaymentRequestIds(supabase, buildListFilterArgs(), {
+          statuses: ['Approved'],
+        });
+        if (fetchError) throw fetchError;
+        selectedRequestIds = ids;
+      } else {
+        selectedRequestIds = knownRows.pick(selection.selectedIds).map(r => r.request_id);
+      }
+      if (selectedRequestIds.length === 0) {
+        toast({ title: "提示", description: "没有选择任何申请单。" });
+        setIsBatchOperating(false);
+        setBatchOperation(null);
+        return;
+      }
       const { data, error } = await paymentApi.batchPayPaymentRequests(supabase, {
         p_request_ids: selectedRequestIds
       });
@@ -1536,7 +1557,7 @@ export default function PaymentRequestsList() {
         if (fetchError) throw fetchError;
         idsToCancel = ids;
       } else {
-        const selectedReqs = requests.filter(r => selection.selectedIds.has(r.id) && r.status === 'Paid');
+        const selectedReqs = knownRows.pick(selection.selectedIds).filter(r => r.status === 'Paid');
         idsToCancel = selectedReqs.map(r => r.request_id);
       }
 
@@ -1578,7 +1599,7 @@ export default function PaymentRequestsList() {
         if (fetchError) throw fetchError;
         idsToDelete = ids;
       } else {
-        const selectedReqs = requests.filter(r => selection.selectedIds.has(r.id) && ['Pending', 'Approved'].includes(r.status));
+        const selectedReqs = knownRows.pick(selection.selectedIds).filter(r => ['Pending', 'Approved'].includes(r.status));
         idsToDelete = selectedReqs.map(r => r.request_id);
       }
 
@@ -1957,14 +1978,14 @@ export default function PaymentRequestsList() {
         <CardHeader className="pb-2">
           <div className="flex items-center justify-between">
             <CardTitle>申请单列表</CardTitle>
-            {hasButtonAccess('finance.approve_payment') && selection.selectedIds.size > 0 && (
+            {hasButtonAccess('finance.approve_payment') && selectionCount > 0 && (
               <div className="flex items-center gap-2">
                 <span className="text-sm text-muted-foreground">
-                  已选择 {selection.selectedIds.size} 个申请单
+                  已选择 {selectionCount} 个申请单
                 </span>
                 {/* 批量付款按钮 - 绿色 */}
                 <ConfirmDialog
-                  title={`确认批量付款 ${selection.selectedIds.size} 张申请单`}
+                  title={`确认批量付款 ${selectionCount} 张申请单`}
                   description="此操作将完成选中申请单的付款，并更新运单状态为已付款。请确认操作。"
                   onConfirm={handleBatchPay}
                 >

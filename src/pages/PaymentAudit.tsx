@@ -6,6 +6,7 @@
 //       并修复了之前因传输失败导致的灾难性代码截断问题。
 
 import { useState, useEffect, useCallback, useMemo, Fragment } from 'react';
+import { useKnownRows } from '@/hooks/useKnownRows';
 import type { MouseEvent } from 'react';
 import { relaxedSupabase as supabase } from '@/lib/supabase-helpers';
 import * as paymentApi from '@/services/paymentInvoiceApi';
@@ -115,6 +116,8 @@ interface SelectionState { mode: 'none' | 'all_filtered'; selectedIds: Set<strin
 
 export default function PaymentAudit() {
   const [requests, setRequests] = useState<PaymentRequest[]>([]);
+  // 勾选集合跨页保留，这里记住加载过的行，批量操作按勾选 id 全量取行
+  const knownRows = useKnownRows<PaymentRequest>();
   const [loading, setLoading] = useState(true);
   const [exportingId, setExportingId] = useState<string | null>(null);
   const { toast } = useToast();
@@ -394,6 +397,7 @@ export default function PaymentAudit() {
       
       // ✅ 优化：批量更新所有状态，减少重新渲染次数
       setRequests(requestsWithTotals);
+      knownRows.remember(requestsWithTotals);
       setTotalRequestsCount(totalCount);
       setTotalPages(totalPagesCount);
     } catch (error) {
@@ -510,22 +514,44 @@ export default function PaymentAudit() {
    * 合并付款申请
    */
   const handleMergePayments = async () => {
+    let requestIds: string[];
+    if (selection.mode === 'all_filtered') {
+      // "选择全部"时按列表当前筛选条件取全部待审核申请单；取数出错直接中止，不弹"至少 2 个"的误导提示
+      setIsMerging(true);
+      try {
+        const { ids, error: fetchError } = await collectFilteredPaymentRequestIds(supabase, buildListFilterArgs(), {
+          statuses: ['Pending'],
+        });
+        if (fetchError) throw fetchError;
+        requestIds = ids;
+      } catch (error) {
+        toast({ title: '合并失败', description: error instanceof Error ? error.message : '合并失败', variant: 'destructive' });
+        return;
+      } finally {
+        setIsMerging(false);
+      }
+      if (requestIds.length < 2) {
+        toast({ title: '筛选结果中待审核的申请单不足 2 个，无法合并', variant: 'destructive' });
+        return;
+      }
+    } else {
     if (selection.selectedIds.size < 2) {
       toast({ title: '请选择至少2个申请单', variant: 'destructive' });
       return;
     }
 
-    const selectedRequests = requests.filter(r => selection.selectedIds.has(r.id));
+      const selectedRequests = knownRows.pick(selection.selectedIds);
     
     const allPending = selectedRequests.every(r => r.status === 'Pending');
     if (!allPending) {
       toast({ title: '只能合并待审核状态的申请单', variant: 'destructive' });
       return;
     }
+      requestIds = selectedRequests.map(r => r.request_id);
+    }
 
     setIsMerging(true);
     try {
-      const requestIds = selectedRequests.map(r => r.request_id);
       
       const { data, error } = await paymentApi.mergePaymentRequests(supabase, {
         p_request_ids: requestIds
@@ -602,7 +628,7 @@ export default function PaymentAudit() {
   };
 
   const handleBatchApprove = async () => {
-    if (selection.selectedIds.size === 0) {
+    if (selection.mode === 'none' && selection.selectedIds.size === 0) {
       toast({ title: "提示", description: "请先选择要审批的申请单", variant: "destructive" });
       return;
     }
@@ -611,7 +637,25 @@ export default function PaymentAudit() {
     setBatchOperation('approve');
     
     try {
-      const selectedRequestIds = Array.from(selection.selectedIds);
+      // "选择全部"时按列表当前筛选条件取全部待审核申请单，只作用于筛选结果之内
+      // 后端按申请单号（request_id，形如 FKD20261212-001）匹配，不是表主键 uuid
+      let selectedRequestIds: string[];
+      if (selection.mode === 'all_filtered') {
+        const { ids, error: fetchError } = await collectFilteredPaymentRequestIds(supabase, buildListFilterArgs(), {
+          statuses: ['Pending'],
+        });
+        if (fetchError) throw fetchError;
+        selectedRequestIds = ids;
+      } else {
+        const selectedIds = Array.from(selection.selectedIds);
+        selectedRequestIds = knownRows.pick(selectedIds).map(r => r.request_id);
+      }
+      if (selectedRequestIds.length === 0) {
+        toast({ title: "提示", description: "没有选择任何申请单。" });
+        setIsBatchOperating(false);
+        setBatchOperation(null);
+        return;
+      }
       const { data, error } = await paymentApi.batchApprovePaymentRequests(supabase, {
         p_request_ids: selectedRequestIds
       });
@@ -680,21 +724,30 @@ export default function PaymentAudit() {
       return;
     }
 
-    if (selection.selectedIds.size === 0) return;
+    if (selection.mode === 'none' && selection.selectedIds.size === 0) return;
     
     setIsBatchOperating(true);
     try {
+      let requestIds: string[];
+      if (selection.mode === 'all_filtered') {
+        // 只取消已审批状态；按列表当前筛选条件取全部页，不作用到筛选结果之外
+        const { ids, error: fetchError } = await collectFilteredPaymentRequestIds(supabase, buildListFilterArgs(), {
+          statuses: ['Approved'],
+        });
+        if (fetchError) throw fetchError;
+        requestIds = ids;
+      } else {
       const selectedIds = Array.from(selection.selectedIds);
-      const selectedReqs = requests.filter(r => selectedIds.includes(r.id));
+        requestIds = knownRows.pick(selectedIds).map(r => r.request_id);
+      }
       
-      if (selectedReqs.length === 0) {
+      if (requestIds.length === 0) {
         toast({ title: "提示", description: "没有选择任何申请单。" });
         setIsBatchOperating(false);
         return;
       }
 
       // 调用批量取消审批RPC函数（性能优化）
-      const requestIds = selectedReqs.map(r => r.request_id);
       const { data, error } = await paymentApi.batchRollbackPaymentApproval(supabase, {
         p_request_ids: requestIds
           });
@@ -1758,54 +1811,6 @@ export default function PaymentAudit() {
     });
   }, [requests]);
 
-  // 批量取消审批功能（只取消已审批状态，回退到待审核）
-  const handleRollbackRequests = async () => {
-    setIsCancelling(true);
-    try {
-      let idsToRollback: string[] = [];
-      if (selection.mode === 'all_filtered') {
-        // 只取消已审批状态；按列表当前筛选条件取全部页，不作用到筛选结果之外
-        const { ids, error: fetchError } = await collectFilteredPaymentRequestIds(supabase, buildListFilterArgs(), {
-          statuses: ['Approved'],
-        });
-        if (fetchError) throw fetchError;
-        idsToRollback = ids;
-      } else {
-        const selectedReqs = requests.filter(r => selection.selectedIds.has(r.id) && r.status === 'Approved');
-        idsToRollback = selectedReqs.map(r => r.request_id);
-      }
-
-      if (idsToRollback.length === 0) {
-        toast({ 
-          title: "提示", 
-          description: "没有选择任何可取消审批的申请单（仅\"已审批待支付\"状态可取消审批）。" 
-        });
-        setIsCancelling(false);
-        return;
-      }
-
-      // 调用批量取消审批函数
-      const { data, error } = await paymentApi.batchRollbackPaymentApproval(supabase, {
-        p_request_ids: idsToRollback 
-      });
-      if (error) throw error;
-
-      const result = data as { success: boolean; message: string; rollback_count: number; skipped_count: number };
-      toast({ 
-        title: "取消审批完成", 
-        description: result.message || `已取消${result.rollback_count}个申请的审批，运单状态已回退到"已申请支付"`
-      });
-      
-      setSelection({ mode: 'none', selectedIds: new Set() });
-      fetchPaymentRequests();
-    } catch (error) {
-      console.error("批量取消审批失败:", error);
-      toast({ title: "错误", description: `操作失败: ${(error as Error).message}`, variant: "destructive" });
-    } finally {
-      setIsCancelling(false);
-    }
-  };
-
   // 一键作废功能（删除申请单记录和回滚运单状态）
   const handleDeleteRequests = async () => {
     setIsCancelling(true);
@@ -1819,7 +1824,7 @@ export default function PaymentAudit() {
         if (fetchError) throw fetchError;
         idsToDelete = ids;
       } else {
-        const selectedReqs = requests.filter(r => selection.selectedIds.has(r.id) && ['Pending', 'Approved'].includes(r.status));
+        const selectedReqs = knownRows.pick(selection.selectedIds).filter(r => ['Pending', 'Approved'].includes(r.status));
         idsToDelete = selectedReqs.map(r => r.request_id);
       }
 
@@ -2170,17 +2175,17 @@ export default function PaymentAudit() {
         <CardHeader className="pb-2">
           <div className="flex items-center justify-between">
             <CardTitle>申请单列表</CardTitle>
-            {hasButtonAccess('finance.approve_payment') && selection.selectedIds.size > 0 && (
+            {hasButtonAccess('finance.approve_payment') && selectionCount > 0 && (
               <div className="flex items-center gap-2">
                 <span className="text-sm text-muted-foreground">
-                  已选择 {selection.selectedIds.size} 个申请单
+                  已选择 {selectionCount} 个申请单
                 </span>
                 
                 {/* 合并付款按钮 - 紫色 */}
-                {selection.selectedIds.size >= 2 && (
+                {selectionCount >= 2 && (
                   <ConfirmDialog
                     title="确认合并付款申请"
-                    description={`确定要将选中的 ${selection.selectedIds.size} 个付款申请单合并为一个新的申请单吗？\n\n原申请单状态将变为"已合并"，运单将关联到新申请单。`}
+                    description={`确定要将选中的 ${selectionCount} 个付款申请单合并为一个新的申请单吗？\n\n原申请单状态将变为"已合并"，运单将关联到新申请单。`}
                     onConfirm={handleMergePayments}
                   >
                     <Button
@@ -2190,7 +2195,7 @@ export default function PaymentAudit() {
                       className="flex items-center gap-2 bg-purple-600 hover:bg-purple-700 text-white"
                     >
                       {isMerging ? <Loader2 className="h-4 w-4 animate-spin" /> : <Merge className="h-4 w-4" />}
-                      合并付款 ({selection.selectedIds.size}个)
+                      合并付款 ({selectionCount}个)
                     </Button>
                   </ConfirmDialog>
                 )}
@@ -2198,7 +2203,7 @@ export default function PaymentAudit() {
                 {/* 批量审批按钮 - 绿色 */}
                 <ConfirmDialog
                   title="确认批量审批"
-                  description={`确定要批量审批选中的 ${selection.selectedIds.size} 个付款申请吗？审批后申请单状态将变为"已审批"。`}
+                  description={`确定要批量审批选中的 ${selectionCount} 个付款申请吗？审批后申请单状态将变为"已审批"。`}
                   onConfirm={handleBatchApprove}
                 >
                 <Button
@@ -2215,7 +2220,7 @@ export default function PaymentAudit() {
                 {/* 批量取消审批按钮 - 橙色 */}
                 <ConfirmDialog
                   title="确认批量取消审批"
-                  description={`确定要批量取消审批选中的 ${selection.selectedIds.size} 个付款申请吗？此操作将把已审批的申请单状态回滚为待审批。`}
+                  description={`确定要批量取消审批选中的 ${selectionCount} 个付款申请吗？此操作将把已审批的申请单状态回滚为待审批。`}
                   onConfirm={handleBatchRollbackApproval}
                 >
                     <Button 
