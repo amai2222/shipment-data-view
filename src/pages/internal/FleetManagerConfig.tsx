@@ -49,7 +49,6 @@ import {
   DialogFooter
 } from '@/components/ui/dialog';
 import { Textarea } from '@/components/ui/textarea';
-import { Checkbox } from '@/components/ui/checkbox';
 
 interface Project {
   id: string;
@@ -412,8 +411,8 @@ export default function FleetManagerConfig() {
     }
 
     setAddingRoute(true);
+    const routeName = `${fromLocation.name}→${toLocation.name}`;
     try {
-      const routeName = `${fromLocation.name}→${toLocation.name}`;
       
       const { data, error } = await supabase.rpc('save_favorite_route', {
         p_route_name: routeName,

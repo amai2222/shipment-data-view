@@ -15,6 +15,7 @@ import { useOptimizedPermissions } from '@/hooks/useOptimizedPermissions';
 import { RoleTemplateManager } from '@/components/permissions/RoleTemplateManager';
 import { PermissionResetService } from '@/services/PermissionResetService';
 import { PageHeader } from '@/components/PageHeader';
+import { RoleTemplate } from '@/types/permissions';
 
 export default function RoleTemplatePage() {
   const { toast } = useToast();
@@ -27,7 +28,9 @@ export default function RoleTemplatePage() {
   } = useOptimizedPermissions();
 
   // 将roleTemplates对象转换为数组用于统计，但保持对象格式用于组件
-  const roleTemplatesArray = Array.isArray(roleTemplates) 
+  // is_default 仅用于统计展示：当前数据源（useOptimizedPermissions）未查询该字段
+  type TemplateWithDefaultFlag = RoleTemplate & { is_default?: boolean };
+  const roleTemplatesArray: TemplateWithDefaultFlag[] = Array.isArray(roleTemplates)
     ? roleTemplates 
     : Object.values(roleTemplates || {});
   
@@ -84,7 +87,7 @@ export default function RoleTemplatePage() {
       const roles = ['admin', 'finance', 'business', 'operator', 'partner', 'viewer'] as const;
       
       for (const role of roles) {
-        await PermissionResetService.resetRoleTemplateToDefault(role);
+        await PermissionResetService.resetRoleTemplateToSystemDefault(role);
       }
       
       toast({

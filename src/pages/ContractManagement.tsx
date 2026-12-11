@@ -78,15 +78,30 @@ interface ContractFilters {
   category: string;
   counterparty_company: string;
   our_company: string;
-  start_date: string;
-  end_date: string;
+  start_date?: string;
+  end_date?: string;
   // 新增筛选字段
   contract_number: string;
   status: string;
   priority: string;
   responsible_person: string;
   department: string;
-  is_confidential: string;
+  // 高级筛选字段（由 ContractAdvancedSearch 传入）
+  is_confidential: boolean | null;
+  amount_min?: string;
+  amount_max?: string;
+  start_date_from?: string;
+  start_date_to?: string;
+  end_date_from?: string;
+  end_date_to?: string;
+  created_date_from?: string;
+  created_date_to?: string;
+  has_files?: boolean | null;
+  is_expiring_soon?: boolean | null;
+  expiring_days?: number;
+  keyword?: string;
+  sort_by?: string;
+  sort_order?: 'asc' | 'desc';
 }
 
 const initialFilters: ContractFilters = {
@@ -100,7 +115,7 @@ const initialFilters: ContractFilters = {
   priority: '',
   responsible_person: '',
   department: '',
-  is_confidential: ''
+  is_confidential: null
 };
 
 export default function ContractManagement() {
@@ -215,9 +230,8 @@ export default function ContractManagement() {
       if (filters.created_date_to) {
         query = query.lte('created_at', filters.created_date_to);
       }
-      if (filters.is_confidential && filters.is_confidential !== '') {
-        const isConfidential = filters.is_confidential === 'true';
-        query = query.eq('is_confidential', isConfidential);
+      if (filters.is_confidential !== null && filters.is_confidential !== undefined) {
+        query = query.eq('is_confidential', filters.is_confidential);
       }
       if (filters.has_files !== null && filters.has_files !== undefined) {
         if (filters.has_files) {

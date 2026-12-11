@@ -21,6 +21,7 @@ interface MultiVehicleLocationMapProps {
 }
 
 // 声明全局百度地图类型
+// 注意：Window.BMap 属于全局声明合并，本项目各文件中的声明必须完全一致，此处为所有用到的成员的超集
 declare global {
   interface Window {
     BMap: {
@@ -29,13 +30,17 @@ declare global {
         addOverlay: (overlay: unknown) => void;
         removeOverlay: (overlay: unknown) => void;
         clearOverlays: () => void;
+        getViewport: (points: { lng: number; lat: number }[]) => {
+          center: { lng: number; lat: number };
+          zoom: number;
+        };
+        setViewport: (points: { lng: number; lat: number }[]) => void;
         enableScrollWheelZoom: (enable: boolean) => void;
         enableDragging: (enable: boolean) => void;
         enableDoubleClickZoom: (enable: boolean) => void;
         enableKeyboard: (enable: boolean) => void;
         addControl: (control: unknown) => void;
         setMapType: (type: unknown) => void;
-        setViewport: (points: { lng: number; lat: number }[]) => void;
         openInfoWindow: (infoWindow: unknown, point: { lng: number; lat: number }) => void;
         closeInfoWindow: () => void;
         addEventListener: (event: string, handler: () => void) => void;
@@ -48,10 +53,16 @@ declare global {
         enableDragging?: boolean;
       }) => {
         setLabel: (label: unknown) => void;
-        addEventListener: (event: string, handler: () => void) => void;
+        addEventListener: (event: string, handler: (e: { domEvent?: { stopPropagation?: () => void } }) => void) => void;
       };
+      Polyline: new (points: { lng: number; lat: number }[], options?: {
+        strokeColor?: string;
+        strokeWeight?: number;
+        strokeOpacity?: number;
+        strokeStyle?: string;
+      }) => unknown;
       Icon: new (url: string, size: { width: number; height: number }, options?: {
-        anchor?: { x: number; y: number };
+        anchor?: { width: number; height: number };
       }) => unknown;
       Size: new (width: number, height: number) => { width: number; height: number };
       NavigationControl: new (options?: {
@@ -67,14 +78,14 @@ declare global {
       }) => unknown;
       InfoWindow: new (content: string, options?: {
         width?: number;
-        height?: number;
+        height?: number | string;
         title?: string;
       }) => {
         open: (map: unknown, point: { lng: number; lat: number }) => void;
         close: () => void;
       };
       Label: new (content: string, options?: {
-        offset?: { x: number; y: number };
+        offset?: { width: number; height: number };
         position?: { lng: number; lat: number };
         style?: Record<string, string>;
       }) => {
@@ -86,9 +97,9 @@ declare global {
     BMap_ANCHOR_BOTTOM_LEFT?: unknown;
     BMap_ANCHOR_TOP_RIGHT?: unknown;
     BMAP_NORMAL_MAP?: unknown;
+    BMAP_NAVIGATION_CONTROL_LARGE?: unknown;
     BMAP_SATELLITE_MAP?: unknown;
     BMAP_HYBRID_MAP?: unknown;
-    BMAP_NAVIGATION_CONTROL_LARGE?: unknown;
   }
 }
 
@@ -336,45 +347,29 @@ export function MultiVehicleLocationMap({ locations, loading }: MultiVehicleLoca
         map.centerAndZoom(centerPoint, 13);
         
         // 启用地图控件
-        // @ts-expect-error - 百度地图API方法在运行时可用
         map.enableScrollWheelZoom(true);
-        // @ts-expect-error - 百度地图API方法在运行时可用
         map.enableDragging(true);
-        // @ts-expect-error - 百度地图API方法在运行时可用
         map.enableDoubleClickZoom(true);
-        // @ts-expect-error - 百度地图API方法在运行时可用
         map.enableKeyboard(true);
         
         // 添加地图控件
-        // @ts-expect-error - 百度地图API在运行时可用
         const navControl = new window.BMap.NavigationControl({
-          // @ts-expect-error - 百度地图API常量在运行时可用
           anchor: window.BMap_ANCHOR_TOP_LEFT,
-          // @ts-expect-error - 百度地图API常量在运行时可用
-          type: window.BMap_NAVIGATION_CONTROL_LARGE
+          type: window.BMAP_NAVIGATION_CONTROL_LARGE
         });
-        // @ts-expect-error - 百度地图API方法在运行时可用
         map.addControl(navControl);
         
-        // @ts-expect-error - 百度地图API在运行时可用
         const scaleControl = new window.BMap.ScaleControl({
-          // @ts-expect-error - 百度地图API常量在运行时可用
           anchor: window.BMap_ANCHOR_BOTTOM_LEFT
         });
-        // @ts-expect-error - 百度地图API方法在运行时可用
         map.addControl(scaleControl);
         
-        // @ts-expect-error - 百度地图API在运行时可用
         const mapTypeControl = new window.BMap.MapTypeControl({
-          // @ts-expect-error - 百度地图API常量在运行时可用
           anchor: window.BMap_ANCHOR_TOP_RIGHT,
-          // @ts-expect-error - 百度地图API常量在运行时可用
           mapTypes: [window.BMAP_NORMAL_MAP, window.BMAP_SATELLITE_MAP, window.BMAP_HYBRID_MAP]
         });
-        // @ts-expect-error - 百度地图API方法在运行时可用
         map.addControl(mapTypeControl);
         
-        // @ts-expect-error - 百度地图API方法在运行时可用
         map.setMapType(window.BMAP_NORMAL_MAP);
         
         mapInstanceRef.current = map;
@@ -383,10 +378,8 @@ export function MultiVehicleLocationMap({ locations, loading }: MultiVehicleLoca
         let currentInfoWindow: unknown = null;
 
         // 添加地图点击事件：点击地图其他地方时关闭信息窗口
-        // @ts-expect-error - 百度地图API方法在运行时可用
         map.addEventListener('click', () => {
           if (currentInfoWindow) {
-            // @ts-expect-error - 百度地图API方法在运行时可用
             map.closeInfoWindow();
             currentInfoWindow = null;
           }
@@ -522,8 +515,7 @@ export function MultiVehicleLocationMap({ locations, loading }: MultiVehicleLoca
           });
 
           // 点击标记显示信息窗口
-          // @ts-expect-error - 百度地图API方法在运行时可用
-          marker.addEventListener('click', (e: { domEvent: { stopPropagation: () => void } }) => {
+          marker.addEventListener('click', (e: { domEvent?: { stopPropagation?: () => void } }) => {
             // 阻止事件冒泡，避免触发地图点击事件
             if (e.domEvent && e.domEvent.stopPropagation) {
               e.domEvent.stopPropagation();
@@ -531,37 +523,30 @@ export function MultiVehicleLocationMap({ locations, loading }: MultiVehicleLoca
             
             // 关闭之前的信息窗口
             if (currentInfoWindow) {
-              // @ts-expect-error - 百度地图API方法在运行时可用
-              map.closeInfoWindow();
+            map.closeInfoWindow();
             }
             
             // 打开新的信息窗口
-            // @ts-expect-error - 百度地图API方法在运行时可用
             map.openInfoWindow(infoWindow, point);
             currentInfoWindow = infoWindow;
           });
 
           // 鼠标悬停显示信息窗口
-          // @ts-expect-error - 百度地图API方法在运行时可用
           marker.addEventListener('mouseover', () => {
             // 关闭之前的信息窗口
             if (currentInfoWindow) {
-              // @ts-expect-error - 百度地图API方法在运行时可用
-              map.closeInfoWindow();
+            map.closeInfoWindow();
             }
             
             // 打开新的信息窗口
-            // @ts-expect-error - 百度地图API方法在运行时可用
             map.openInfoWindow(infoWindow, point);
             currentInfoWindow = infoWindow;
           });
 
           // 鼠标移开关闭信息窗口
-          // @ts-expect-error - 百度地图API方法在运行时可用
           marker.addEventListener('mouseout', () => {
             if (currentInfoWindow) {
-              // @ts-expect-error - 百度地图API方法在运行时可用
-              map.closeInfoWindow();
+                map.closeInfoWindow();
               currentInfoWindow = null;
             }
           });
@@ -587,7 +572,6 @@ export function MultiVehicleLocationMap({ locations, loading }: MultiVehicleLoca
           if (allPoints.length > 0) {
             console.log('🔄 调整地图视图以包含所有车辆位置');
             try {
-              // @ts-expect-error - 百度地图API方法在运行时可用
               map.setViewport(allPoints.map(p => new window.BMap.Point(p.lng, p.lat)));
               console.log('✅ 地图视图已调整到所有车辆位置范围');
             } catch (err) {
@@ -645,12 +629,10 @@ export function MultiVehicleLocationMap({ locations, loading }: MultiVehicleLoca
     setSelectedVehicle(licensePlate);
     
     // 平滑移动到车辆位置，并设置合适的缩放级别
-    // @ts-expect-error - 百度地图API方法在运行时可用
     map.panTo(point);
     
     // 延迟设置缩放级别，确保平移完成
     setTimeout(() => {
-      // @ts-expect-error - 百度地图API方法在运行时可用
       map.centerAndZoom(point, 15); // 15级缩放，比较接近
     }, 300);
     
@@ -698,7 +680,6 @@ export function MultiVehicleLocationMap({ locations, loading }: MultiVehicleLoca
         height: 'auto'
       });
       
-      // @ts-expect-error - 百度地图API方法在运行时可用
       map.openInfoWindow(infoWindow, point);
     }
   };

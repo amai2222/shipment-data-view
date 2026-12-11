@@ -247,10 +247,13 @@ export default function ProjectDashboard() {
                     <YAxis yAxisId="right-cost" orientation="right" stroke="#f59e0b" label={{ value: '元', angle: -90, position: 'insideRight', fill: '#f59e0b' }} />
                     <Tooltip formatter={(value: number, name: string) => [`${(value || 0).toLocaleString()} ${name === '车次' ? '车' : name === '数量' ? unitConfig.unit : '元'}`, name]} />
                     <Legend 
-                      onClick={(e: { dataKey?: string }) => e.dataKey && handleLegendClick(e.dataKey)} 
-                      formatter={(value, entry: { dataKey?: string }) => {
+                      onClick={(e) => {
+                        const dataKey = e.dataKey;
+                        if (typeof dataKey === 'string') handleLegendClick(dataKey);
+                      }}
+                      formatter={(value, entry) => {
                         const dataKey = entry.dataKey;
-                        const isVisible = visibleLines[dataKey as keyof typeof visibleLines];
+                        const isVisible = typeof dataKey === 'string' && visibleLines[dataKey as keyof typeof visibleLines];
                         return <span style={{ textDecoration: isVisible ? 'none' : 'line-through', color: isVisible ? '#333' : '#aaa' }}>{value}</span>;
                       }}
                     />

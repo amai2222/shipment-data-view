@@ -47,8 +47,8 @@ export default function AuditLogs() {
         getActionOptions(),
         getPermissionTypeOptions()
       ]);
-      setActionOptions(actions);
-      setPermissionTypeOptions(types);
+      setActionOptions(actions.filter((a): a is string => typeof a === 'string'));
+      setPermissionTypeOptions(types.filter((t): t is string => typeof t === 'string'));
     };
     loadOptions();
   }, [getActionOptions, getPermissionTypeOptions]);

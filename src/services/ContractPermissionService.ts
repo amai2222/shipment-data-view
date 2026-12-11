@@ -374,6 +374,3 @@ export class ContractPermissionService {
 }
 
 export default ContractPermissionService;
-
-// 同时提供命名导出
-export { ContractPermissionService };

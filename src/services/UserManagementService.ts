@@ -6,6 +6,7 @@ import {
   UserCreateData, 
   UserUpdateData, 
   UserBatchUpdateData, 
+  AppRole,
   UserOperationResult
 } from '@/types/userManagement';
 
@@ -112,7 +113,8 @@ export class UserManagementService {
         userId: userData.id
       };
       
-      if (userData.email !== undefined) updatePayload.email = userData.email;
+      // UserUpdateData 未声明 email，但调用方可能携带该字段
+      if ('email' in userData && userData.email !== undefined) updatePayload.email = userData.email;
       if (userData.full_name !== undefined) updatePayload.full_name = userData.full_name;
       if (userData.role !== undefined) updatePayload.role = userData.role;
       if (userData.is_active !== undefined) updatePayload.is_active = userData.is_active;

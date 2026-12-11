@@ -316,7 +316,8 @@ export default function EnhancedWaybillMaintenance() {
 
         // 使用增强的日期解析
         if (rowData['装货日期']) {
-          rowData.loading_date_parsed = parseExcelDateEnhanced(rowData['装货日期']);
+          const loadingDateCell = rowData['装货日期'];
+          rowData.loading_date_parsed = Array.isArray(loadingDateCell) ? null : parseExcelDateEnhanced(loadingDateCell);
           if (!rowData.loading_date_parsed) {
             logger.warn(`第${i + 1}行装货日期解析失败`, { 
               original: rowData['装货日期'],
@@ -327,7 +328,8 @@ export default function EnhancedWaybillMaintenance() {
         }
         
         if (rowData['卸货日期']) {
-          rowData.unloading_date_parsed = parseExcelDateEnhanced(rowData['卸货日期']);
+          const unloadingDateCell = rowData['卸货日期'];
+          rowData.unloading_date_parsed = Array.isArray(unloadingDateCell) ? null : parseExcelDateEnhanced(unloadingDateCell);
           if (!rowData.unloading_date_parsed) {
             rowData.unloading_date_parsed = rowData.loading_date_parsed;
             logger.info(`第${i + 1}行卸货日期解析失败，使用装货日期`, { 
@@ -591,12 +593,15 @@ export default function EnhancedWaybillMaintenance() {
     setImportStep('processing');
     progressManager.reset(importPreview.new_records.length);
 
+    // 声明在 try 之外，保证 catch 块中也能读取到待导入记录
+    let recordsToImport: Record<string, unknown>[] = [];
+
     try {
       logger.info('开始执行导入', { 
         totalRecords: importPreview.new_records.length 
       });
 
-      const recordsToImport = importPreview.new_records.map((item) => item.record);
+      recordsToImport = importPreview.new_records.map((item) => item.record);
       
       progressManager.updateProgress(0, '准备导入数据...');
       

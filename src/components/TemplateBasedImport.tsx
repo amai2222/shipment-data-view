@@ -43,6 +43,28 @@ import { useToast } from "@/hooks/use-toast";
 import * as XLSX from 'xlsx';
 // 导入日期解析工具函数（符合主流规范：Excel数据是中国时区，解析为YYYY-MM-DD格式，后端转换为UTC存储）
 import { parseExcelDateEnhanced } from '@/utils/enhancedDateUtils';
+import type { Database, Json } from '@/integrations/supabase/types';
+
+type ImportTemplateRow = Database['public']['Tables']['import_templates']['Row'];
+type ImportFieldMappingRow = Database['public']['Tables']['import_field_mappings']['Row'];
+
+// parseExcelDateEnhanced 只接受 string | number | Date；其他类型传入时同样解析失败（返回 null）
+const toExcelDateValue = (value: unknown): string | number | Date | null =>
+  typeof value === 'string' || typeof value === 'number' || value instanceof Date ? value : null;
+
+// 判断数据库 Json 字段是否为普通对象
+const isJsonObject = (value: Json | null | undefined): value is Record<string, Json | undefined> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+// 读取 validation_rules.value_mappings（值转换规则），只保留字符串值（与写入端一致）
+const readValueMappings = (validationRules: Json | null | undefined): Record<string, string> => {
+  if (!isJsonObject(validationRules)) return {};
+  const raw = validationRules.value_mappings;
+  if (!isJsonObject(raw)) return {};
+  return Object.fromEntries(
+    Object.entries(raw).filter((entry): entry is [string, string] => typeof entry[1] === 'string')
+  );
+};
 
 // 系统字段定义（用于显示中文名称）
 const SYSTEM_FIELDS = [
@@ -168,27 +190,22 @@ export default function TemplateBasedImport() {
         .order('name');
 
       if (error) throw error;
-      setTemplates((data || []).map((t: {
-        id: string;
-        name: string;
-        description: string;
-        platform_type?: string;
-        is_active: boolean;
-        template_config?: {
-          header_row?: number;
-          data_start_row?: number;
-        };
-      }) => {
-        const config = t.template_config || {};
+      setTemplates((data || []).map((t: ImportTemplateRow) => {
+        const config = isJsonObject(t.template_config) ? t.template_config : {};
+        const headerRow = typeof config.header_row === 'number' ? config.header_row : undefined;
+        const dataStartRow = typeof config.data_start_row === 'number' ? config.data_start_row : undefined;
         return {
           id: t.id,
           name: t.name,
-          description: t.description,
+          description: t.description ?? '',
           platform_name: t.platform_type || 'unknown',
-          is_active: t.is_active,
-          header_row: config.header_row || 1,
-          data_start_row: config.data_start_row || 2,
-          template_config: config
+          is_active: t.is_active ?? false,
+          header_row: headerRow || 1,
+          data_start_row: dataStartRow || 2,
+          template_config: {
+            ...(headerRow !== undefined ? { header_row: headerRow } : {}),
+            ...(dataStartRow !== undefined ? { data_start_row: dataStartRow } : {})
+          }
         };
       }));
     } catch (error: unknown) {
@@ -215,22 +232,9 @@ export default function TemplateBasedImport() {
       if (fieldMappingsResult.error) throw fieldMappingsResult.error;
       if (fixedMappingsResult.error) throw fixedMappingsResult.error;
 
-      setFieldMappings((fieldMappingsResult.data || []).map((m: {
-        id: string;
-        template_id: string;
-        excel_column?: string;
-        database_field?: string;
-        field_type?: string;
-        is_required?: boolean;
-        default_value?: string;
-        display_order?: number;
-        validation_rules?: {
-          value_mappings?: Record<string, string>;
-        };
-      }) => {
+      setFieldMappings((fieldMappingsResult.data || []).map((m: ImportFieldMappingRow) => {
         // 从 validation_rules 中读取值转换规则
-        const validationRules = m.validation_rules || {};
-        const valueMappings = validationRules.value_mappings || {};
+        const valueMappings = readValueMappings(m.validation_rules);
         
         return {
         id: m.id,
@@ -554,7 +558,7 @@ export default function TemplateBasedImport() {
         // 使用日期解析函数处理Excel日期（支持数字序列号、Date对象、各种字符串格式）
         // 返回YYYY-MM-DD格式的字符串（中国时区），后端会自动转换为UTC存储
         if (record.loading_date) {
-          const parsedDate = parseExcelDateEnhanced(record.loading_date);
+          const parsedDate = parseExcelDateEnhanced(toExcelDateValue(record.loading_date));
           if (parsedDate) {
             record.loading_date = parsedDate;
           } else {
@@ -563,7 +567,7 @@ export default function TemplateBasedImport() {
         }
         
         if (record.unloading_date) {
-          const parsedDate = parseExcelDateEnhanced(record.unloading_date);
+          const parsedDate = parseExcelDateEnhanced(toExcelDateValue(record.unloading_date));
           if (parsedDate) {
             record.unloading_date = parsedDate;
           } else {
@@ -670,7 +674,7 @@ export default function TemplateBasedImport() {
         // 使用日期解析函数处理Excel日期（支持数字序列号、Date对象、各种字符串格式）
         // 返回YYYY-MM-DD格式的字符串（中国时区），后端会自动转换为UTC存储
         if (record.loading_date) {
-          const parsedDate = parseExcelDateEnhanced(record.loading_date);
+          const parsedDate = parseExcelDateEnhanced(toExcelDateValue(record.loading_date));
           if (parsedDate) {
             record.loading_date = parsedDate;
           } else {
@@ -679,7 +683,7 @@ export default function TemplateBasedImport() {
         }
         
         if (record.unloading_date) {
-          const parsedDate = parseExcelDateEnhanced(record.unloading_date);
+          const parsedDate = parseExcelDateEnhanced(toExcelDateValue(record.unloading_date));
           if (parsedDate) {
             record.unloading_date = parsedDate;
           } else {

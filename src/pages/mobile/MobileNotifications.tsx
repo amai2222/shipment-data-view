@@ -77,7 +77,7 @@ export default function MobileNotifications() {
     },
     enabled: !!user?.id,
     staleTime: 30 * 1000, // 30秒刷新一次
-    cacheTime: 5 * 60 * 1000,
+    gcTime: 5 * 60 * 1000,
     refetchInterval: 60 * 1000, // 每分钟自动刷新
   });
 

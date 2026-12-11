@@ -31,6 +31,7 @@ interface VehicleTrackingMapProps {
 }
 
 // 声明全局百度地图类型
+// 注意：Window.BMap 属于全局声明合并，本项目各文件中的声明必须完全一致，此处为所有用到的成员的超集
 declare global {
   interface Window {
     BMap: {
@@ -38,18 +39,32 @@ declare global {
         centerAndZoom: (point: { lng: number; lat: number }, zoom: number) => void;
         addOverlay: (overlay: unknown) => void;
         removeOverlay: (overlay: unknown) => void;
+        clearOverlays: () => void;
         getViewport: (points: { lng: number; lat: number }[]) => {
           center: { lng: number; lat: number };
           zoom: number;
         };
-        setViewport: (viewport: { center: { lng: number; lat: number }; zoom: number }[]) => void;
+        setViewport: (points: { lng: number; lat: number }[]) => void;
+        enableScrollWheelZoom: (enable: boolean) => void;
+        enableDragging: (enable: boolean) => void;
+        enableDoubleClickZoom: (enable: boolean) => void;
+        enableKeyboard: (enable: boolean) => void;
+        addControl: (control: unknown) => void;
+        setMapType: (type: unknown) => void;
+        openInfoWindow: (infoWindow: unknown, point: { lng: number; lat: number }) => void;
+        closeInfoWindow: () => void;
+        addEventListener: (event: string, handler: () => void) => void;
+        panTo: (point: { lng: number; lat: number }) => void;
       };
       Point: new (lng: number, lat: number) => { lng: number; lat: number };
       Marker: new (point: { lng: number; lat: number }, options?: {
         icon?: unknown;
         title?: string;
         enableDragging?: boolean;
-      }) => unknown;
+      }) => {
+        setLabel: (label: unknown) => void;
+        addEventListener: (event: string, handler: (e: { domEvent?: { stopPropagation?: () => void } }) => void) => void;
+      };
       Polyline: new (points: { lng: number; lat: number }[], options?: {
         strokeColor?: string;
         strokeWeight?: number;
@@ -57,10 +72,44 @@ declare global {
         strokeStyle?: string;
       }) => unknown;
       Icon: new (url: string, size: { width: number; height: number }, options?: {
-        anchor?: { x: number; y: number };
+        anchor?: { width: number; height: number };
       }) => unknown;
       Size: new (width: number, height: number) => { width: number; height: number };
+      NavigationControl: new (options?: {
+        anchor?: unknown;
+        type?: unknown;
+      }) => unknown;
+      ScaleControl: new (options?: {
+        anchor?: unknown;
+      }) => unknown;
+      MapTypeControl: new (options?: {
+        anchor?: unknown;
+        mapTypes?: unknown[];
+      }) => unknown;
+      InfoWindow: new (content: string, options?: {
+        width?: number;
+        height?: number | string;
+        title?: string;
+      }) => {
+        open: (map: unknown, point: { lng: number; lat: number }) => void;
+        close: () => void;
+      };
+      Label: new (content: string, options?: {
+        offset?: { width: number; height: number };
+        position?: { lng: number; lat: number };
+        style?: Record<string, string>;
+      }) => {
+        setStyle: (style: Record<string, string>) => void;
+        setPosition: (point: { lng: number; lat: number }) => void;
+      };
     };
+    BMap_ANCHOR_TOP_LEFT?: unknown;
+    BMap_ANCHOR_BOTTOM_LEFT?: unknown;
+    BMap_ANCHOR_TOP_RIGHT?: unknown;
+    BMAP_NORMAL_MAP?: unknown;
+    BMAP_NAVIGATION_CONTROL_LARGE?: unknown;
+    BMAP_SATELLITE_MAP?: unknown;
+    BMAP_HYBRID_MAP?: unknown;
   }
 }
 
@@ -592,48 +641,32 @@ export function VehicleTrackingMap({
         map.centerAndZoom(centerPoint, 13);
         
         // 🔴 启用地图控件（必需，否则地图可能不显示）
-        // @ts-expect-error - 百度地图API方法在运行时可用
         map.enableScrollWheelZoom(true); // 启用滚轮缩放
-        // @ts-expect-error - 百度地图API方法在运行时可用
         map.enableDragging(true); // 启用拖拽
-        // @ts-expect-error - 百度地图API方法在运行时可用
         map.enableDoubleClickZoom(true); // 启用双击缩放
-        // @ts-expect-error - 百度地图API方法在运行时可用
         map.enableKeyboard(true); // 启用键盘操作
         
         // 🔴 添加地图控件（缩放、平移等）
-        // @ts-expect-error - 百度地图API在运行时可用
         const navControl = new window.BMap.NavigationControl({
-          // @ts-expect-error - 百度地图API常量在运行时可用
           anchor: window.BMap_ANCHOR_TOP_LEFT,
-          // @ts-expect-error - 百度地图API常量在运行时可用
-          type: window.BMap_NAVIGATION_CONTROL_LARGE
+          type: window.BMAP_NAVIGATION_CONTROL_LARGE
         });
-        // @ts-expect-error - 百度地图API方法在运行时可用
         map.addControl(navControl);
         
         // 🔴 添加比例尺控件
-        // @ts-expect-error - 百度地图API在运行时可用
         const scaleControl = new window.BMap.ScaleControl({
-          // @ts-expect-error - 百度地图API常量在运行时可用
           anchor: window.BMap_ANCHOR_BOTTOM_LEFT
         });
-        // @ts-expect-error - 百度地图API方法在运行时可用
         map.addControl(scaleControl);
         
         // 🔴 添加地图类型控件（可选，允许切换地图类型）
-        // @ts-expect-error - 百度地图API在运行时可用
         const mapTypeControl = new window.BMap.MapTypeControl({
-          // @ts-expect-error - 百度地图API常量在运行时可用
           anchor: window.BMap_ANCHOR_TOP_RIGHT,
-          // @ts-expect-error - 百度地图API常量在运行时可用
           mapTypes: [window.BMAP_NORMAL_MAP, window.BMAP_SATELLITE_MAP, window.BMAP_HYBRID_MAP]
         });
-        // @ts-expect-error - 百度地图API方法在运行时可用
         map.addControl(mapTypeControl);
         
         // 🔴 设置默认地图类型为普通地图（确保底图显示）
-        // @ts-expect-error - 百度地图API方法在运行时可用
         map.setMapType(window.BMAP_NORMAL_MAP);
         
         // 🔴 检查地图容器尺寸（如果容器尺寸为0，地图可能不显示）
@@ -676,7 +709,6 @@ export function VehicleTrackingMap({
           if (path.length > 0) {
             console.log('🔄 调整地图视图以包含所有轨迹点，轨迹点数量:', path.length);
             try {
-              // @ts-expect-error - 百度地图API方法在运行时可用
               map.setViewport(path);
               console.log('✅ 百度地图视图已调整到轨迹范围');
             } catch (err) {
@@ -812,7 +844,6 @@ export function VehicleTrackingMap({
 
           // 创建停留点图标（蓝色圆形，带"停"字）
           // 使用Label类创建带样式的标记
-          // @ts-expect-error - 百度地图API Label类在运行时可用
           const stopIconLabel = new window.BMap.Label('停', {
             position: stopPoint,
             offset: new window.BMap.Size(-12, -12)
@@ -837,7 +868,6 @@ export function VehicleTrackingMap({
           map.addOverlay(stopIconLabel);
 
           // 创建停留时长标签（蓝色椭圆形标签）
-          // @ts-expect-error - 百度地图API Label类在运行时可用
           const stopLabel = new window.BMap.Label(`停留${stop.duration}分钟`, {
             position: stopPoint,
             offset: new window.BMap.Size(15, -10)

@@ -27,6 +27,23 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogD
 import { Checkbox } from "@/components/ui/checkbox";
 import { Save, Plus, Banknote, ChevronUp, ChevronDown } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
+import * as paymentApi from '@/services/paymentInvoiceApi';
+import { roundAmount, sumAmounts } from '@/services/paymentInvoice/money';
+import {
+  asDbClient,
+  clearPartnerCostManualFlag,
+  getPartnerPayableAmount,
+  getPartnerChainNameById,
+  getRecordStatus,
+  getRecordStatusWithChain,
+  getTopLevelPartnerCost,
+  listPartnerChainsByProject,
+  listPartnerChainsForBatch,
+  listProjectOptions,
+  listProjectPartners,
+  updatePartnerPayableAmount,
+  updateRecordPayableCost,
+} from '@/services/paymentInvoice/queriesPaymentRequest';
 import { useToast } from "@/hooks/use-toast";
 import { DateRangePicker } from "@/components/ui/date-range-picker";
 import { DateRange } from "react-day-picker";
@@ -45,6 +62,9 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useUnifiedPermissions } from '@/hooks/useUnifiedPermissions';
 import { WaybillDetailDialog } from '@/components/WaybillDetailDialog';
 
+// 表查询数据访问层只接受 DbCapableClient；严格类型的 supabase 需在类型层面适配一次（运行时是同一个对象）。
+const db = asDbClient(supabase);
+
 // 占位符图标组件
 const Loader2 = ({ className }: { className?: string }) => <span className={className}>⏳</span>;
 
@@ -53,7 +73,7 @@ const TableSkeleton = ({ rowCount = 10, partnerCount = 0 }: { rowCount?: number;
   // 基础列数：选择框(1) + 运单编号(1) + 项目(1) + 司机(1) + 路线(1) + 数量(1) + 日期(1) + 司机应收(1) + 合作链路(1) + 支付状态(1) + 操作(1) = 11
   // 动态列数：合作方列数（根据实际显示的合作方数量）
   const totalCols = 11 + partnerCount;
-  
+
   return (
     <Table>
       <TableHeader>
@@ -97,47 +117,40 @@ const Building2 = ({ className }: { className?: string }) => <span className={cl
 interface PartnerCost { partner_id: string; partner_name: string; level: number; payable_amount: number; full_name?: string; bank_account?: string; bank_name?: string; branch_name?: string; }
 interface LogisticsRecord { id: string; auto_number: string; project_name: string; project_id?: string; driver_id: string; driver_name: string; loading_location: string; unloading_location: string; loading_date: string; unloading_date: string | null; license_plate: string | null; driver_phone: string | null; payable_cost: number | null; partner_costs?: PartnerCost[]; payment_status: 'Unpaid' | 'Processing' | 'Approved' | 'Paid'; invoice_status?: 'Uninvoiced' | 'Processing' | 'Invoiced' | null; cargo_type: string | null; loading_weight: number | null; unloading_weight: number | null; remarks: string | null; billing_type_id: number | null; }
 interface LogisticsRecordWithPartners extends LogisticsRecord { current_cost?: number; extra_cost?: number; chain_name?: string | null; chain_id?: string | null; }
-interface FinanceFilters { 
+interface FinanceFilters {
   // 常规筛选
-  projectId: string; 
-  startDate: string; 
-  endDate: string; 
-  paymentStatus: string; 
+  projectId: string;
+  startDate: string;
+  endDate: string;
+  paymentStatus: string;
   // 高级筛选
-  partnerId: string; 
-  driverName: string; 
-  licensePlate: string; 
-  driverPhone: string; 
-  waybillNumbers: string; 
-  otherPlatformName: string; 
+  partnerId: string;
+  driverName: string;
+  licensePlate: string;
+  driverPhone: string;
+  waybillNumbers: string;
+  otherPlatformName: string;
 }
 interface SelectionState { mode: 'none' | 'all_filtered'; selectedIds: Set<string>; }
-interface PaymentPreviewSheet { 
-  paying_partner_id: string; 
-  paying_partner_full_name: string; 
-  paying_partner_bank_account: string; 
-  paying_partner_bank_name: string; 
-  paying_partner_branch_name: string; 
-  record_count: number; 
-  total_payable: number; 
+interface PaymentPreviewSheet {
+  paying_partner_id: string;
+  paying_partner_full_name: string;
+  paying_partner_bank_account: string;
+  paying_partner_bank_name: string;
+  paying_partner_branch_name: string;
+  record_count: number;
+  total_payable: number;
   header_company_name?: string;
   records: Array<{
     record: LogisticsRecord;
     payable_amount: number;
-  }>; 
+  }>;
 }
 interface PaymentPreviewData { sheets: PaymentPreviewSheet[]; processed_record_ids: string[]; }
 interface FinalPaymentData { sheets: PaymentPreviewSheet[]; all_record_ids: string[]; }
 interface PartnerChain { id: string; chain_name: string; is_default: boolean; }
 interface EditPartnerCostData { recordId: string; recordNumber: string; partnerCosts: PartnerCost[]; driverPayableCost: number; }
 interface EditChainData { recordId: string; recordNumber: string; projectId: string; currentChainName: string; }
-interface ProjectPartnerData {
-  partner_id: string;
-  level: number;
-  partners: {
-    name: string;
-  };
-}
 interface PaymentRequestResponse {
   records?: LogisticsRecordWithPartners[];
   overview?: {
@@ -161,10 +174,10 @@ interface PartnerPayable {
 // ============================================================================
 // 区域3: 常量定义和初始状态
 // ============================================================================
-const INITIAL_FINANCE_FILTERS: FinanceFilters = { 
-  projectId: "all", 
-  startDate: "", 
-  endDate: "", 
+const INITIAL_FINANCE_FILTERS: FinanceFilters = {
+  projectId: "all",
+  startDate: "",
+  endDate: "",
   paymentStatus: 'Unpaid',
   partnerId: "all",
   driverName: "",
@@ -173,12 +186,12 @@ const INITIAL_FINANCE_FILTERS: FinanceFilters = {
   waybillNumbers: "",
   otherPlatformName: ""
 };
-const PAYMENT_STATUS_OPTIONS = [ 
-  { value: 'all', label: '所有状态' }, 
-  { value: 'Unpaid', label: '未支付' }, 
-  { value: 'Processing', label: '已申请支付' }, 
-  { value: 'Approved', label: '支付审核通过' }, 
-  { value: 'Paid', label: '已支付' }, 
+const PAYMENT_STATUS_OPTIONS = [
+  { value: 'all', label: '所有状态' },
+  { value: 'Unpaid', label: '未支付' },
+  { value: 'Processing', label: '已申请支付' },
+  { value: 'Approved', label: '支付审核通过' },
+  { value: 'Paid', label: '已支付' },
 ];
 const StaleDataPrompt = () => ( <div className="text-center py-10 border rounded-lg bg-muted/20"> <Search className="mx-auto h-12 w-12 text-muted-foreground" /> <h3 className="mt-2 text-sm font-semibold text-foreground">筛选条件已更改</h3> <p className="mt-1 text-sm text-muted-foreground">请点击"搜索"按钮以查看最新结果。</p> </div> );
 
@@ -187,7 +200,7 @@ const StaleDataPrompt = () => ( <div className="text-center py-10 border rounded
 // ============================================================================
 export default function PaymentRequest() {
   const { hasButtonAccess } = useUnifiedPermissions();
-  
+
   // ==========================================================================
   // 区域4: State状态管理
   // ==========================================================================
@@ -227,7 +240,7 @@ export default function PaymentRequest() {
   const [tempPartnerCosts, setTempPartnerCosts] = useState<(PartnerCost & { payable_amount: number | string })[]>([]);
   const [tempDriverCost, setTempDriverCost] = useState<number | string>(0);  // 临时司机应收（支持输入时的字符串状态）
   const [selectedChainId, setSelectedChainId] = useState<string>('');
-  
+
   // 批量修改状态
   const [isBatchModifying, setIsBatchModifying] = useState(false);
   const [batchModifyType, setBatchModifyType] = useState<'cost' | 'chain' | null>(null);
@@ -243,7 +256,7 @@ export default function PaymentRequest() {
     original_driver_amount: number;    // 司机原应收
     new_driver_amount: string;         // 司机新应收
   }[]>([]);
-  
+
   // 排序状态（默认：收货日期降序，同一日期按编号升序）
   const [sortField, setSortField] = useState<string>('loading_date');
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('desc');
@@ -256,14 +269,14 @@ export default function PaymentRequest() {
   // ==========================================================================
   const fetchInitialOptions = useCallback(async () => {
     try {
-      const { data: projectsData } = await supabase.from('projects').select('id, name').order('name');
+      const { data: projectsData } = await listProjectOptions(db);
       setProjects(projectsData || []);
-      const { data: partnersData } = await supabase.from('project_partners').select(`partner_id, level, partners!inner(name)`);
-      const uniquePartners = Array.from(new Map((partnersData as ProjectPartnerData[] | null)?.map(p => [ p.partner_id, { id: p.partner_id, name: p.partners.name, level: p.level } ]) || []).values()).sort((a, b) => a.level - b.level);
+      const { data: partnersData } = await listProjectPartners(db);
+      const uniquePartners = Array.from(new Map(partnersData?.map(p => [ p.partner_id, { id: p.partner_id, name: p.partners.name, level: p.level } ]) || []).values()).sort((a, b) => a.level - b.level);
       setAllPartners(uniquePartners);
-      
+
       // 加载动态平台选项
-      const { data: platformsData } = await supabase.rpc('get_all_used_platforms');
+      const { data: platformsData } = await paymentApi.getAllUsedPlatforms(supabase);
       if (platformsData) {
         const fixedPlatforms = ['本平台', '中科智运', '中工智云', '可乐公司', '盼盼集团'];
         const dynamicPlatforms = (platformsData as {platform_name: string; usage_count: number}[]).filter(
@@ -283,7 +296,7 @@ export default function PaymentRequest() {
       // ✅ 修改：直接传递中国时区日期字符串，后端函数会处理时区转换
       // ✅ 修改：支持多个 project_id（逗号分隔）
       let projectIdParam: string | null = null;
-      
+
       // ✅ 如果只选择了项目（没有选择货主），直接使用项目ID
       if (selectedProjectId && selectedProjectId !== 'all' && (!selectedShipperId || selectedShipperId === 'all')) {
         projectIdParam = selectedProjectId;
@@ -298,8 +311,8 @@ export default function PaymentRequest() {
           projectIdParam = selectedProjectId;
         }
       }
-      
-      const { data, error } = await supabase.rpc('get_payment_request_data_1122', {
+
+      const { data, error } = await paymentApi.getPaymentRequestData(supabase, {
         p_project_id: projectIdParam,
         p_start_date: activeFilters.startDate || null,
         p_end_date: activeFilters.endDate || null,
@@ -345,7 +358,7 @@ export default function PaymentRequest() {
   const formatCurrency = (value: number | null | undefined): string => { if (value == null) return '-'; return new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY' }).format(value); };
   const simplifyRoute = (loading?: string, unloading?: string): string => { const start = (loading || '').substring(0, 2); const end = (unloading || '').substring(0, 2); return `${start}→${end}`; };
   const formatDate = (dateString: string | null | undefined): string => { if (!dateString) return '-'; return format(new Date(dateString), 'yyyy/MM/dd'); };
-  
+
   // 排序处理函数
   const handleSort = (field: string) => {
     if (sortField === field) {
@@ -355,15 +368,15 @@ export default function PaymentRequest() {
       setSortDirection('asc');
     }
   };
-  
+
   // 排序后的数据
   const sortedRecords = useMemo(() => {
     if (!reportData?.records || !Array.isArray(reportData.records)) return [];
-    
+
     const records = [...reportData.records];
     records.sort((a, b) => {
       let aVal, bVal;
-      
+
       switch (sortField) {
         case 'loading_date':
           aVal = new Date(a.loading_date).getTime();
@@ -384,17 +397,17 @@ export default function PaymentRequest() {
         default:
           return 0;
       }
-      
+
       if (aVal < bVal) return sortDirection === 'asc' ? -1 : 1;
       if (aVal > bVal) return sortDirection === 'asc' ? 1 : -1;
-      
+
       // 次级排序：按运单编号
       if (sortField !== 'auto_number') {
         return a.auto_number < b.auto_number ? -1 : 1;
       }
       return 0;
     });
-    
+
     return records;
   }, [reportData?.records, sortField, sortDirection]);
 
@@ -453,14 +466,14 @@ export default function PaymentRequest() {
       totalPartnerPayable: 0
     });
   }, [sortedRecords]);
-  
+
   // 检查运单是否可编辑（需要同时满足：未支付 且 未开票）
   const isRecordEditable = (record: LogisticsRecordWithPartners): boolean => {
     const isPaymentEditable = record.payment_status === 'Unpaid';
     const isInvoiceEditable = !record.invoice_status || record.invoice_status === 'Uninvoiced';
     return isPaymentEditable && isInvoiceEditable;
   };
-  
+
   // 获取不可编辑的原因
   const getUneditableReason = (record: LogisticsRecordWithPartners): string => {
     if (record.payment_status !== 'Unpaid') {
@@ -476,13 +489,13 @@ export default function PaymentRequest() {
     }
     return '';
   };
-  
+
   // 统一的数量显示函数，根据 billing_type_id 动态返回带单位的字符串（参考运单管理）
   const formatQuantity = (record: LogisticsRecord): string => {
     const billingTypeId = record.billing_type_id || 1;
     const loading = record.loading_weight || 0;
     const unloading = record.unloading_weight || 0;
-    
+
     switch (billingTypeId) {
       case 1: return `${loading.toFixed(2)} / ${unloading.toFixed(2)} 吨`;
       case 2: return `1 车`;
@@ -493,16 +506,16 @@ export default function PaymentRequest() {
   };
 
   const handleFilterChange = <K extends keyof FinanceFilters>(field: K, value: FinanceFilters[K]) => { setUiFilters(prev => ({ ...prev, [field]: value })); };
-  const handleDateChange = (dateRange: DateRange | undefined) => { 
-    setUiFilters(prev => ({ 
-      ...prev, 
+  const handleDateChange = (dateRange: DateRange | undefined) => {
+    setUiFilters(prev => ({
+      ...prev,
       // 存储中国时区的日期字符串（用于显示）
       // 在查询时会转换为UTC日期字符串
-      startDate: dateRange?.from ? formatChinaDateString(dateRange.from) : '', 
-      endDate: dateRange?.to ? formatChinaDateString(dateRange.to) : '' 
-    })); 
+      startDate: dateRange?.from ? formatChinaDateString(dateRange.from) : '',
+      endDate: dateRange?.to ? formatChinaDateString(dateRange.to) : ''
+    }));
   };
-  
+
   // 批量输入对话框处理
   const openBatchDialog = (type: 'driver' | 'license' | 'phone' | 'waybill') => { setBatchDialog({ isOpen: true, type }); };
   const closeBatchDialog = () => { setBatchDialog({ isOpen: false, type: null }); };
@@ -534,11 +547,11 @@ export default function PaymentRequest() {
   };
   const handleRecordSelect = (recordId: string) => { setSelection(prev => { const newSet = new Set(prev.selectedIds); if (newSet.has(recordId)) { newSet.delete(recordId); } else { newSet.add(recordId); } if (prev.mode === 'all_filtered') { return { mode: 'none', selectedIds: newSet }; } return { ...prev, selectedIds: newSet }; }); };
   const handleSelectAllOnPage = (isChecked: boolean) => { const pageIds = (sortedRecords || []).map((r) => r.id); if (isChecked) { setSelection(prev => ({ ...prev, selectedIds: new Set([...prev.selectedIds, ...pageIds]) })); } else { setSelection(prev => { const newSet = new Set(prev.selectedIds); pageIds.forEach(id => newSet.delete(id)); if (prev.mode === 'all_filtered') { return { mode: 'none', selectedIds: newSet }; } return { ...prev, selectedIds: newSet }; }); } };
-  
+
   // ==========================================================================
   // 区域7: 付款申请核心功能
   // ==========================================================================
-  
+
   /**
    * 处理"一键申请付款"按钮点击事件
    * 功能：
@@ -564,7 +577,7 @@ export default function PaymentRequest() {
       if (isCrossPageSelection) {
         // ✅ 修改：支持多个 project_id（逗号分隔）
         let projectIdParam: string | null = null;
-        
+
         // ✅ 如果只选择了项目（没有选择货主），直接使用项目ID
         if (selectedProjectId && selectedProjectId !== 'all' && (!selectedShipperId || selectedShipperId === 'all')) {
           projectIdParam = selectedProjectId;
@@ -577,8 +590,8 @@ export default function PaymentRequest() {
             projectIdParam = selectedProjectId;
           }
         }
-        
-        const { data: allFilteredIds, error: idError } = await supabase.rpc('get_filtered_unpaid_ids_1122', {
+
+        const { data: allFilteredIds, error: idError } = await paymentApi.getFilteredUnpaidIds(supabase, {
             p_project_id: projectIdParam,
             p_start_date: activeFilters.startDate || null,
             p_end_date: activeFilters.endDate || null,
@@ -601,7 +614,7 @@ export default function PaymentRequest() {
         return;
       }
 
-      const { data: v2Data, error: rpcError } = await supabase.rpc('get_payment_request_data_v2_1124', {
+      const { data: v2Data, error: rpcError } = await paymentApi.getPaymentRequestDataV2(supabase, {
         p_record_ids: idsToProcess
       });
 
@@ -612,7 +625,7 @@ export default function PaymentRequest() {
       }
       const v2 = (v2Data as PaymentRequestV2Response) || {};
       const records: LogisticsRecord[] = Array.isArray(v2.records) ? v2.records : [];
-      
+
       const sheetMap = new Map<string, PaymentPreviewSheet>();
 
       // ✅ 修复：按每个运单单独判断最高级，只包含低层级合作方
@@ -621,18 +634,18 @@ export default function PaymentRequest() {
         if (rec.payment_status !== 'Unpaid') {
           continue;
         }
-        
+
         const costs = Array.isArray(rec.partner_costs) ? rec.partner_costs : [];
         if (costs.length === 0) continue;
 
         // 计算当前运单的最高层级
         const recMaxLevel = Math.max(...costs.map(c => c.level));
-        
+
         for (const cost of costs) {
           // ✅ 规则1：如果只有1个合作方，也要生成付款申请
           // ✅ 规则2：如果有多个合作方，只为低层级生成
           const shouldInclude = costs.length === 1 || cost.level < recMaxLevel;
-          
+
           if (shouldInclude) {
             const key = cost.partner_id;
             if (!sheetMap.has(key)) {
@@ -661,7 +674,7 @@ export default function PaymentRequest() {
       }
 
       const sheets = Array.from(sheetMap.values());
-      
+
       // ✅ 对每个付款单的运单进行排序：先按日期降序，再按运单编号升序
       sheets.forEach(sheet => {
         sheet.records.sort((a, b) => {
@@ -675,12 +688,12 @@ export default function PaymentRequest() {
           return a.record.auto_number.localeCompare(b.record.auto_number, 'zh-CN', { numeric: true });
         });
       });
-      
+
       const finalRecordIds = new Set<string>();
       sheets.forEach(sheet => {
         sheet.records.forEach((r) => finalRecordIds.add(r.record.id));
       });
-      
+
       const previewData: PaymentPreviewData = { sheets, processed_record_ids: Array.from(finalRecordIds) };
 
       const finalCount = previewData.processed_record_ids.length;
@@ -689,7 +702,7 @@ export default function PaymentRequest() {
         setIsGenerating(false);
         return;
       }
-      
+
       const originalProcessedIds = new Set(records.map(r => r.id));
       if (!isCrossPageSelection && (selectionCount > originalProcessedIds.size || originalProcessedIds.size > finalCount)) {
           toast({ title: "部分运单被忽略", description: `您选择的运单中，部分因状态不符或属于最高级合作方而被自动忽略。`, variant: "default", duration: 8000 });
@@ -722,10 +735,10 @@ export default function PaymentRequest() {
   const handleConfirmAndSave = async () => {
     // 权限检查
     if (!hasButtonAccess('finance.generate_payment_request')) {
-      toast({ 
-        title: '权限不足', 
-        description: '您没有申请付款的权限。请联系管理员在权限管理中分配 "finance.generate_payment_request" 权限。', 
-        variant: 'destructive' 
+      toast({
+        title: '权限不足',
+        description: '您没有申请付款的权限。请联系管理员在权限管理中分配 "finance.generate_payment_request" 权限。',
+        variant: 'destructive'
       });
       return;
     }
@@ -734,12 +747,12 @@ export default function PaymentRequest() {
     setIsSaving(true);
     try {
       const allRecordIds = finalPaymentData.all_record_ids;
-      const { error } = await supabase.rpc('process_payment_application_1126', {
+      const { error } = await paymentApi.processPaymentApplication(supabase, {
         p_record_ids: allRecordIds,
       });
 
       if (error) throw error;
-      
+
       toast({
         title: "成功",
         description: `已成功为 ${allRecordIds.length} 条运单创建了一张总付款申请单。请前往“付款申请单列表”页面查看。`
@@ -759,7 +772,7 @@ export default function PaymentRequest() {
       setIsSaving(false);
     }
   };
-  
+
   /**
    * 获取支付状态徽章组件
    */
@@ -776,7 +789,7 @@ export default function PaymentRequest() {
   // ==========================================================================
   // 区域8: 单个运单编辑功能
   // ==========================================================================
-  
+
   /**
    * 打开"修改合作方运费"对话框
    * 只允许修改最高级合作方的运费，其他层级自动计算
@@ -802,28 +815,28 @@ export default function PaymentRequest() {
   const handleEditChain = async (record: LogisticsRecordWithPartners) => {
     // 如果没有 project_id，尝试通过 project_name 查找
     let projectId = record.project_id;
-    
+
     if (!projectId && record.project_name) {
       const project = projects.find(p => p.name === record.project_name);
       if (project) {
         projectId = project.id;
       }
     }
-    
+
     if (!projectId) {
       toast({ title: "错误", description: "无法获取项目信息", variant: "destructive" });
       return;
     }
-    
+
     setEditChainData({
       recordId: record.id,
       recordNumber: record.auto_number,
       projectId: projectId,
       currentChainName: record.chain_name || '默认链路'
     });
-    
+
     setSelectedChainId(''); // 清空之前的选择
-    
+
     // 获取可用的合作链路
     setIsLoadingChains(true);
     try {
@@ -833,38 +846,26 @@ export default function PaymentRequest() {
         project_name: record.project_name,
         chain_name: record.chain_name
       });
-      
-      const { data, error } = await supabase
-        .from('partner_chains')
-        .select('id, chain_name, is_default, project_id')
-        .eq('project_id', projectId)
-        .order('is_default', { ascending: false });
-      
+
+      const { data, error } = await listPartnerChainsByProject(db, projectId);
+
       if (error) {
         console.error('❌ 查询合作链路错误:', error);
         throw error;
       }
-      
+
       console.log('✅ 查询到的合作链路数量:', data?.length || 0);
       console.log('✅ 合作链路详情:', data);
-      
+
       if (!data || data.length === 0) {
-        // 检查该项目是否真的没有链路
-        const { data: allChains } = await supabase
-          .from('partner_chains')
-          .select('project_id, chain_name')
-          .limit(5);
-        
-        console.log('🔍 数据库中的部分合作链路（用于对比）:', allChains);
-        
-        toast({ 
-          title: "提示", 
-          description: `项目"${record.project_name}"暂无合作链路配置。如需配置，请前往项目管理页面。`, 
+        toast({
+          title: "提示",
+          description: `项目"${record.project_name}"暂无合作链路配置。如需配置，请前往项目管理页面。`,
           variant: "default",
           duration: 5000
         });
       }
-      
+
       setAvailableChains(data || []);
     } catch (error) {
       console.error("获取合作链路失败:", error);
@@ -883,66 +884,54 @@ export default function PaymentRequest() {
    */
   const handleResetToAutoCalculation = async () => {
     if (!editPartnerCostData) return;
-    
+
     setIsSaving(true);
     try {
       // 找出最高级合作方
       const maxLevel = Math.max(...tempPartnerCosts.map(c => c.level));
       const highestLevelPartner = tempPartnerCosts.find(c => c.level === maxLevel);
-      
+
       if (!highestLevelPartner) {
         throw new Error("未找到最高级合作方");
       }
-      
+
       // 清除手动修改标记
-      const { error: updateError } = await supabase
-        .from('logistics_partner_costs')
-        // @ts-expect-error - Supabase 类型推断问题
-        .update({
-          is_manually_modified: false,  // 清除手动修改标记
-          updated_at: new Date().toISOString()
-        } as Record<string, unknown>)
-        .eq('logistics_record_id', editPartnerCostData.recordId)
-        .eq('partner_id', highestLevelPartner.partner_id)
-        .eq('level', maxLevel);
-      
+      const { error: updateError } = await clearPartnerCostManualFlag(db, {
+        logisticsRecordId: editPartnerCostData.recordId,
+        partnerId: highestLevelPartner.partner_id,
+        level: maxLevel
+      });
+
       if (updateError) throw updateError;
-      
+
       // 调用重算函数，使用系统自动计算的值
       const recordData = reportData?.records?.find((r) => r.id === editPartnerCostData.recordId);
       if (recordData && recordData.chain_id) {
-        const { error: recalcError } = await supabase.rpc('modify_logistics_record_chain_with_recalc_1126', {
+        const { error: recalcError } = await paymentApi.modifyRecordChainWithRecalc(supabase, {
           p_record_id: editPartnerCostData.recordId,
           p_chain_name: recordData.chain_name || '默认链路'
         });
-        
+
         if (recalcError) throw recalcError;
       }
-      
+
       // 恢复司机应收为系统计算值（与最高级合作方一致）
-      const { data: recalculatedCost } = await supabase
-        .from('logistics_partner_costs')
-        .select('payable_amount')
-        .eq('logistics_record_id', editPartnerCostData.recordId)
-        .eq('partner_id', highestLevelPartner.partner_id)
-        .eq('level', maxLevel)
-        .single();
-      
+      const { data: recalculatedCost } = await getPartnerPayableAmount(db, {
+        logisticsRecordId: editPartnerCostData.recordId,
+        partnerId: highestLevelPartner.partner_id,
+        level: maxLevel
+      });
+
       if (recalculatedCost) {
-        const costData = recalculatedCost as { payable_amount: number };
-        await supabase
-          .from('logistics_records')
-          // @ts-expect-error - Supabase 类型推断问题
-          .update({
-            payable_cost: costData.payable_amount,  // 司机应收使用payable_cost字段
-            updated_at: new Date().toISOString()
-          } as Record<string, unknown>)
-          .eq('id', editPartnerCostData.recordId);
+        // 司机应收使用payable_cost字段
+        const { error: driverUpdateError } = await updateRecordPayableCost(db, editPartnerCostData.recordId, recalculatedCost.payable_amount);
+
+        if (driverUpdateError) throw driverUpdateError;
       }
-      
-      toast({ 
-        title: "成功", 
-        description: `已恢复为系统自动计算，最高级合作方"${highestLevelPartner.partner_name}"的运费和司机应收已重新计算` 
+
+      toast({
+        title: "成功",
+        description: `已恢复为系统自动计算，最高级合作方"${highestLevelPartner.partner_name}"的运费和司机应收已重新计算`
       });
       setEditPartnerCostData(null);
       setTempPartnerCosts([]);
@@ -956,7 +945,7 @@ export default function PaymentRequest() {
       setIsSaving(false);
     }
   };
-  
+
   /**
    * 保存合作方运费修改（支持修改所有层级的合作方和司机应收）
    * 功能：
@@ -967,81 +956,62 @@ export default function PaymentRequest() {
   const handleSavePartnerCost = async () => {
     // 权限检查
     if (!hasButtonAccess('finance.modify_cost')) {
-      toast({ 
-        title: '权限不足', 
-        description: '您没有修改应收的权限。请联系管理员在权限管理中分配 "finance.modify_cost" 权限。', 
-        variant: 'destructive' 
+      toast({
+        title: '权限不足',
+        description: '您没有修改应收的权限。请联系管理员在权限管理中分配 "finance.modify_cost" 权限。',
+        variant: 'destructive'
       });
       return;
     }
 
     if (!editPartnerCostData) return;
-    
+
     setIsSaving(true);
     try {
       // 验证运单支付状态和开票状态
-      const { data: recordData, error: checkError } = await supabase
-        .from('logistics_records')
-        .select('payment_status, invoice_status')
-        .eq('id', editPartnerCostData.recordId)
-        .single();
-      
+      const { data: recordData, error: checkError } = await getRecordStatus(db, editPartnerCostData.recordId);
+
       if (checkError || !recordData) throw checkError || new Error('未找到运单数据');
-      
-      const recordStatus = recordData as { payment_status: string; invoice_status: string | null };
-      
+
       // 检查支付状态
-      if (recordStatus.payment_status !== 'Unpaid') {
+      if (recordData.payment_status !== 'Unpaid') {
         const statusText = {
           'Processing': '已申请支付',
           'Approved': '支付审核通过',
           'Paid': '已支付'
-        }[recordStatus.payment_status] || recordStatus.payment_status;
+        }[recordData.payment_status] || recordData.payment_status;
         throw new Error(`只有未支付状态的运单才能修改运费。当前付款状态：${statusText}`);
       }
-      
+
       // 检查开票状态
-      if (recordStatus.invoice_status && recordStatus.invoice_status !== 'Uninvoiced') {
-        const statusText = recordStatus.invoice_status === 'Processing' ? '开票中' : '已开票';
+      if (recordData.invoice_status && recordData.invoice_status !== 'Uninvoiced') {
+        const statusText = recordData.invoice_status === 'Processing' ? '开票中' : '已开票';
         throw new Error(`只有未开票状态的运单才能修改运费。当前开票状态：${statusText}`);
       }
-      
+
       // 1. 更新所有层级合作方的金额
       for (const cost of tempPartnerCosts) {
         // 确保金额是数字类型
         const amount = typeof cost.payable_amount === 'string' ? parseFloat(cost.payable_amount) : cost.payable_amount;
-        
-        const { error: updateError } = await supabase
-          .from('logistics_partner_costs')
-          // @ts-expect-error - Supabase 类型推断问题
-          .update({
-            payable_amount: amount,
-            is_manually_modified: true,  // 标记为用户手动修改
-            updated_at: new Date().toISOString()
-          } as Record<string, unknown>)
-          .eq('logistics_record_id', editPartnerCostData.recordId)
-          .eq('partner_id', cost.partner_id)
-          .eq('level', cost.level);
-        
+
+        const { error: updateError } = await updatePartnerPayableAmount(db, {
+          logisticsRecordId: editPartnerCostData.recordId,
+          partnerId: cost.partner_id,
+          level: cost.level
+        }, amount);
+
         if (updateError) throw updateError;
       }
-      
+
       // 2. 更新司机应收金额
       const driverAmount = typeof tempDriverCost === 'string' ? parseFloat(tempDriverCost) : tempDriverCost;
-      const { error: driverUpdateError } = await supabase
-        .from('logistics_records')
-        // @ts-expect-error - Supabase 类型推断问题
-        .update({
-          payable_cost: driverAmount,
-          updated_at: new Date().toISOString()
-        } as Record<string, unknown>)
-        .eq('id', editPartnerCostData.recordId);
-      
+      const { error: driverUpdateError } = await updateRecordPayableCost(db, editPartnerCostData.recordId, driverAmount);
+
       if (driverUpdateError) throw driverUpdateError;
-      
-      toast({ 
-        title: "成功", 
-        description: `已更新 ${tempPartnerCosts.length} 个合作方的运费和司机应收` 
+
+      toast({
+        title: "成功",
+        description: `已更新 ${tempPartnerCosts.length} 个合作方的运费和司机应收`
       });
       setEditPartnerCostData(null);
       setTempPartnerCosts([]);
@@ -1066,24 +1036,24 @@ export default function PaymentRequest() {
    */
   const handleSaveChain = async (newChainId: string) => {
     if (!editChainData) return;
-    
+
     setIsSaving(true);
     try {
       const selectedChain = availableChains.find(c => c.id === newChainId);
       if (!selectedChain) throw new Error("未找到选择的合作链路");
-      
+
       // 调用修改合作链路的RPC函数（包含成本重算）
-      const { data, error } = await supabase.rpc('modify_logistics_record_chain_with_recalc_1126', {
+      const { data, error } = await paymentApi.modifyRecordChainWithRecalc(supabase, {
         p_record_id: editChainData.recordId,
         p_chain_name: selectedChain.chain_name
       });
-      
+
       if (error) throw error;
-      
+
       const result = data as { success: boolean; message?: string; recalculated_partners?: number } | null;
-      toast({ 
-        title: "成功", 
-        description: `合作链路已更新为"${selectedChain.chain_name}"，已重新计算${result?.recalculated_partners || 0}个合作方的成本` 
+      toast({
+        title: "成功",
+        description: `合作链路已更新为"${selectedChain.chain_name}"，已重新计算${result?.recalculated_partners || 0}个合作方的成本`
       });
       setEditChainData(null);
       setAvailableChains([]);
@@ -1101,7 +1071,7 @@ export default function PaymentRequest() {
   // ==========================================================================
   // 区域9: 批量编辑功能
   // ==========================================================================
-  
+
   /**
    * 批量恢复为系统自动计算
    * 功能：
@@ -1121,95 +1091,76 @@ export default function PaymentRequest() {
       for (const record of batchCostRecords) {
         try {
           // 检查运单状态
-          const { data: recordData, error: checkError } = await supabase
-            .from('logistics_records')
-            .select('payment_status, invoice_status, chain_name, chain_id')
-            .eq('id', record.id)
-            .single();
-          
+          const { data: recordData, error: checkError } = await getRecordStatusWithChain(db, record.id);
+
           if (checkError || !recordData) {
             failedCount++;
             failedList.push(`${record.auto_number}(查询失败)`);
             continue;
           }
-          
-          const recordStatus = recordData as { payment_status: string; invoice_status: string | null; chain_name: string | null; chain_id: string | null };
-          
-          if (recordStatus.payment_status !== 'Unpaid') {
+
+          if (recordData.payment_status !== 'Unpaid') {
             failedCount++;
             failedList.push(`${record.auto_number}(已申请或已付款)`);
             continue;
           }
-          
-          if (recordStatus.invoice_status && recordStatus.invoice_status !== 'Uninvoiced') {
+
+          if (recordData.invoice_status && recordData.invoice_status !== 'Uninvoiced') {
             failedCount++;
             failedList.push(`${record.auto_number}(已开票)`);
             continue;
           }
-          
+
           // 获取最高级合作方
-          const { data: costs } = await supabase
-            .from('logistics_partner_costs')
-            .select('partner_id, level')
-            .eq('logistics_record_id', record.id)
-            .order('level', { ascending: false })
-            .limit(1);
-          
+          const { data: costs } = await getTopLevelPartnerCost(db, record.id);
+
           if (!costs || costs.length === 0) {
             failedCount++;
             failedList.push(`${record.auto_number}(无合作方)`);
             continue;
           }
-          
-          const highestPartner = costs[0] as { partner_id: string; level: number };
-          
+
+          const highestPartner = costs[0];
+
           // 1. 清除合作方手动修改标记
-          const { error: updateError } = await supabase
-            .from('logistics_partner_costs')
-            // @ts-expect-error - Supabase 类型推断问题
-            .update({
-              is_manually_modified: false,  // 清除标记
-              updated_at: new Date().toISOString()
-            } as Record<string, unknown>)
-            .eq('logistics_record_id', record.id)
-            .eq('partner_id', highestPartner.partner_id)
-            .eq('level', highestPartner.level);
-          
+          const { error: updateError } = await clearPartnerCostManualFlag(db, {
+            logisticsRecordId: record.id,
+            partnerId: highestPartner.partner_id,
+            level: highestPartner.level
+          });
+
           if (updateError) throw updateError;
-          
+
           // 2. 触发重算（会重新计算合作方应收）
-          if (recordStatus.chain_name) {
-            await supabase.rpc('modify_logistics_record_chain_with_recalc_1126', {
-              p_record_id: record.id,
-              p_chain_name: recordStatus.chain_name
-            });
+          // 运单表只存 chain_id，链路名称按 id 查 partner_chains；拿不到名称则不重算
+          if (recordData.chain_id) {
+            const { data: chainData } = await getPartnerChainNameById(db, recordData.chain_id);
+            const chainName = chainData?.chain_name;
+
+            if (chainName) {
+              await paymentApi.modifyRecordChainWithRecalc(supabase, {
+                p_record_id: record.id,
+                p_chain_name: chainName
+              });
+            }
           }
-          
+
           // 3. 恢复司机应收为系统计算值
           // 司机应收 = 最高级合作方应收（重新计算后的值）
           // 需要重新读取计算后的合作方金额
-          const { data: recalculatedCost } = await supabase
-            .from('logistics_partner_costs')
-            .select('payable_amount')
-            .eq('logistics_record_id', record.id)
-            .eq('partner_id', highestPartner.partner_id)
-            .eq('level', highestPartner.level)
-            .single();
-          
+          const { data: recalculatedCost } = await getPartnerPayableAmount(db, {
+            logisticsRecordId: record.id,
+            partnerId: highestPartner.partner_id,
+            level: highestPartner.level
+          });
+
           if (recalculatedCost) {
-            const costData = recalculatedCost as { payable_amount: number };
-            const { error: driverUpdateError } = await supabase
-              .from('logistics_records')
-              // @ts-expect-error - Supabase 类型推断问题
-              .update({
-                payable_cost: costData.payable_amount,  // 司机应收使用payable_cost字段
-                updated_at: new Date().toISOString()
-              } as Record<string, unknown>)
-              .eq('id', record.id);
-            
+            // 司机应收使用payable_cost字段
+            const { error: driverUpdateError } = await updateRecordPayableCost(db, record.id, recalculatedCost.payable_amount);
+
             if (driverUpdateError) throw driverUpdateError;
           }
-          
+
           successCount++;
         } catch (error) {
           failedCount++;
@@ -1240,7 +1191,7 @@ export default function PaymentRequest() {
       setIsBatchModifying(false);
     }
   };
-  
+
   /**
    * 批量修改应收
    * 功能：
@@ -1256,13 +1207,13 @@ export default function PaymentRequest() {
       if (!partnerValue && partnerValue !== '0') return true;
       const partnerNum = parseFloat(partnerValue);
       if (isNaN(partnerNum) || partnerNum < 0) return true;
-      
+
       // 验证司机金额
       const driverValue = r.new_driver_amount?.toString().trim();
       if (!driverValue && driverValue !== '0') return true;
       const driverNum = parseFloat(driverValue);
       if (isNaN(driverNum) || driverNum < 0) return true;
-      
+
       return false;
     });
     if (invalidRecords.length > 0) {
@@ -1281,80 +1232,57 @@ export default function PaymentRequest() {
         try {
           const newPartnerAmount = parseFloat(record.new_amount);
           const newDriverAmount = parseFloat(record.new_driver_amount);
-          
+
           // 检查运单状态
-          const { data: recordData, error: checkError } = await supabase
-            .from('logistics_records')
-            .select('payment_status, invoice_status')
-            .eq('id', record.id)
-            .single();
-          
+          const { data: recordData, error: checkError } = await getRecordStatus(db, record.id);
+
           if (checkError || !recordData) {
             failedCount++;
             failedList.push(`${record.auto_number}(查询失败)`);
             continue;
           }
-          
-          const recordStatus = recordData as { payment_status: string; invoice_status: string | null };
-          
-          if (recordStatus.payment_status !== 'Unpaid') {
+
+          if (recordData.payment_status !== 'Unpaid') {
             failedCount++;
             failedList.push(`${record.auto_number}(已申请或已付款)`);
             continue;
           }
-          
-          if (recordStatus.invoice_status && recordStatus.invoice_status !== 'Uninvoiced') {
+
+          if (recordData.invoice_status && recordData.invoice_status !== 'Uninvoiced') {
             failedCount++;
             failedList.push(`${record.auto_number}(已开票)`);
             continue;
           }
-          
+
           // 获取最高级合作方
-          const { data: costs } = await supabase
-            .from('logistics_partner_costs')
-            .select('partner_id, level')
-            .eq('logistics_record_id', record.id)
-            .order('level', { ascending: false })
-            .limit(1);
-          
+          const { data: costs } = await getTopLevelPartnerCost(db, record.id);
+
           if (!costs || costs.length === 0) {
             failedCount++;
             failedList.push(`${record.auto_number}(无合作方)`);
             continue;
           }
-          
-          const highestPartner = costs[0] as { partner_id: string; level: number };
-          
+
+          const highestPartner = costs[0];
+
           // 1. 更新最高级合作方的金额
-          const { error: updatePartnerError } = await supabase
-            .from('logistics_partner_costs')
-            // @ts-expect-error - Supabase 类型推断问题
-            .update({
-              payable_amount: newPartnerAmount,
-              is_manually_modified: true,  // 标记为用户手动修改
-              updated_at: new Date().toISOString()
-            } as Record<string, unknown>)
-            .eq('logistics_record_id', record.id)
-            .eq('partner_id', highestPartner.partner_id)
-            .eq('level', highestPartner.level);
-          
+          const { error: updatePartnerError } = await updatePartnerPayableAmount(db, {
+            logisticsRecordId: record.id,
+            partnerId: highestPartner.partner_id,
+            level: highestPartner.level
+          }, newPartnerAmount);
+
           if (updatePartnerError) throw updatePartnerError;
-          
+
           // 2. 更新司机应收金额
-          const { error: updateDriverError } = await supabase
-            .from('logistics_records')
-            // @ts-expect-error - Supabase 类型推断问题
-            .update({
-              payable_cost: newDriverAmount,  // 司机应收使用payable_cost字段
-              updated_at: new Date().toISOString()
-            } as Record<string, unknown>)
-            .eq('id', record.id);
-          
+          // 司机应收使用payable_cost字段
+          const { error: updateDriverError } = await updateRecordPayableCost(db, record.id, newDriverAmount);
+
           if (updateDriverError) throw updateDriverError;
-          
+
           // ✅ 注：司机应收改变后，数据库触发器会自动重算其他未手工修改的合作方
           // 不需要前端手动调用 batch_recalculate_partner_costs
-          
+
           successCount++;
         } catch (error) {
           failedCount++;
@@ -1414,7 +1342,7 @@ export default function PaymentRequest() {
 
     setIsBatchModifying(true);
     try {
-      const { data, error } = await supabase.rpc('batch_modify_chain_1126', {
+      const { data, error } = await paymentApi.batchModifyChain(supabase, {
         p_record_ids: idsToModify,
         p_chain_name: selectedChain.chain_name
       });
@@ -1465,19 +1393,19 @@ export default function PaymentRequest() {
     if (type === 'cost') {
       // 准备批量修改应收的运单数据
       const selectedRecords = reportData?.records?.filter((r) => selection.selectedIds.has(r.id)) || [];
-      
+
       const recordsWithCost = await Promise.all(
         selectedRecords.map(async (record) => {
           // 获取最高级合作方的应收金额
           const highestCost = record.partner_costs && record.partner_costs.length > 0
-            ? record.partner_costs.reduce((max, cost) => 
+            ? record.partner_costs.reduce((max, cost) =>
                 (cost.level || 0) > (max.level || 0) ? cost : max
               )
             : null;
-          
+
           // 获取司机应收金额（使用payable_cost字段）
           const driverPayableCost = record.payable_cost || 0;
-          
+
           return {
             id: record.id,
             auto_number: record.auto_number,
@@ -1490,7 +1418,7 @@ export default function PaymentRequest() {
           };
         })
       );
-      
+
       // 排序：先按日期降序（最新在前），再按运单编号升序（编号小在前）
       const sortedRecords = recordsWithCost.sort((a, b) => {
         // 第一优先级：按日期降序
@@ -1499,11 +1427,11 @@ export default function PaymentRequest() {
         if (dateB !== dateA) {
           return dateB - dateA; // 降序
         }
-        
+
         // 第二优先级：按运单编号升序
         return a.auto_number.localeCompare(b.auto_number);
       });
-      
+
       setBatchCostRecords(sortedRecords);
     } else if (type === 'chain') {
       // 获取选中运单的项目（假设都是同一项目）
@@ -1518,11 +1446,7 @@ export default function PaymentRequest() {
         }
 
         if (projectId) {
-          const { data } = await supabase
-            .from('partner_chains')
-            .select('id, chain_name, is_default')
-            .eq('project_id', projectId)
-            .order('is_default', { ascending: false });
+          const { data } = await listPartnerChainsForBatch(db, projectId);
           setBatchChains(data || []);
         }
       }
@@ -1532,7 +1456,7 @@ export default function PaymentRequest() {
   // ==========================================================================
   // 区域10: 计算属性和条件判断
   // ==========================================================================
-  
+
   /**
    * 日期范围选择器的值
    */
@@ -1618,10 +1542,10 @@ export default function PaymentRequest() {
         placeholder={getBatchDialogConfig().placeholder}
         currentValue={getCurrentBatchValue()}
       />
-      
+
       {/* ===== 页面头部 ===== */}
-      <PageHeader 
-        title="合作方付款申请" 
+      <PageHeader
+        title="合作方付款申请"
         description="向合作方申请支付运费"
         icon={Banknote}
         iconColor="text-green-600"
@@ -1629,8 +1553,8 @@ export default function PaymentRequest() {
         {!isStale && reportData && Array.isArray(reportData.records) && reportData.records.length > 0 && (
           <div className="flex gap-2">
             {hasButtonAccess('finance.modify_cost') && (
-              <Button 
-                variant="default" 
+              <Button
+                variant="default"
                 size="default"
                 disabled={selection.selectedIds.size === 0}
                 onClick={() => handleOpenBatchModify('cost')}
@@ -1641,7 +1565,7 @@ export default function PaymentRequest() {
               </Button>
             )}
             {hasButtonAccess('finance.modify_chain') && (
-              <Button 
+              <Button
                 variant="default"
                 size="default"
                 disabled={selection.selectedIds.size === 0}
@@ -1687,12 +1611,12 @@ export default function PaymentRequest() {
                   }}
                 />
               </div>
-              
+
               <div className="flex-none w-64 space-y-2">
                 <Label>日期范围</Label>
                 <DateRangePicker date={dateRangeValue} setDate={handleDateChange} />
               </div>
-              
+
               <div className="flex-none w-36 space-y-2">
                 <Label>支付状态</Label>
                 <Select value={uiFilters.paymentStatus} onValueChange={(v) => handleFilterChange('paymentStatus', v)}>
@@ -1706,7 +1630,7 @@ export default function PaymentRequest() {
                   </SelectContent>
                 </Select>
               </div>
-              
+
               <Button variant="outline" onClick={handleClear} className="h-10">清除</Button>
               <Button onClick={handleSearch} className="h-10 bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 text-white">
                 <Search className="mr-2 h-4 w-4"/>搜索
@@ -1715,7 +1639,7 @@ export default function PaymentRequest() {
                 {showAdvanced ? <><ChevronUp className="mr-1 h-4 w-4" />收起</> : <><ChevronDown className="mr-1 h-4 w-4" />高级</>}
               </Button>
             </div>
-            
+
             {/* 高级筛选区域 */}
             {showAdvanced && (
               <div className="mt-4 p-4 bg-gradient-to-r from-purple-50 to-pink-50 border border-purple-200 rounded-lg">
@@ -1738,7 +1662,7 @@ export default function PaymentRequest() {
                       </SelectContent>
                     </Select>
                   </div>
-                  
+
                   {/* 司机筛选 */}
                   <div className="space-y-2">
                     <Label htmlFor="driver" className="text-sm font-medium text-purple-800 flex items-center gap-1">
@@ -1765,7 +1689,7 @@ export default function PaymentRequest() {
                       </Button>
                     </div>
                   </div>
-                  
+
                   {/* 车牌号筛选 */}
                   <div className="space-y-2">
                     <Label htmlFor="license" className="text-sm font-medium text-purple-800 flex items-center gap-1">
@@ -1792,7 +1716,7 @@ export default function PaymentRequest() {
                       </Button>
                     </div>
                   </div>
-                  
+
                   {/* 电话筛选 */}
                   <div className="space-y-2">
                     <Label htmlFor="phone" className="text-sm font-medium text-purple-800 flex items-center gap-1">
@@ -1819,7 +1743,7 @@ export default function PaymentRequest() {
                       </Button>
                     </div>
                   </div>
-                  
+
                   {/* 运单编号筛选 */}
                   <div className="space-y-2">
                     <Label htmlFor="waybill" className="text-sm font-medium text-purple-800 flex items-center gap-1">
@@ -1850,7 +1774,7 @@ export default function PaymentRequest() {
                       💡 支持搜索本平台和其他平台运单号
                     </div>
                   </div>
-                  
+
                   {/* 其他平台名称筛选 */}
                   <div className="space-y-2">
                     <Label htmlFor="platform" className="text-sm font-medium text-purple-800 flex items-center gap-1">
@@ -1907,7 +1831,7 @@ export default function PaymentRequest() {
           <Button variant="link" className="p-0 h-auto text-green-600 hover:text-green-700 font-semibold" onClick={() => setSelection({ mode: 'none', selectedIds: new Set() })}>清除选择</Button>
         </div>
       )}
-      
+
       {/* 提示3: 已选择运单数量 + 批量操作按钮 */}
       {selection.selectedIds.size > 0 && selection.mode !== 'all_filtered' && (
         <div className="flex items-center justify-between gap-4 p-3 text-sm font-medium text-center bg-gradient-to-r from-blue-50 to-cyan-50 border border-blue-200 text-blue-800 rounded-lg shadow-sm">
@@ -1923,28 +1847,28 @@ export default function PaymentRequest() {
         <SummaryCard
           title={generateSummaryTitle(activeFilters as unknown as Record<string, unknown>, projects)}
           items={[
-            { 
-              label: '', 
+            {
+              label: '',
               value: `${summaryData.totalCount}条运单`,
               formatter: (val) => <span>{val}</span>
             },
-            { 
-              label: '运费', 
+            {
+              label: '运费',
               value: summaryData.totalFreight,
               className: 'text-primary'
             },
-            { 
-              label: '额外费用', 
+            {
+              label: '额外费用',
               value: summaryData.totalExtraCost,
               className: 'text-orange-600'
             },
-            { 
-              label: '司机应收', 
+            {
+              label: '司机应收',
               value: summaryData.totalDriverReceivable,
               className: 'text-green-600'
             },
-            { 
-              label: '合作方应收', 
+            {
+              label: '合作方应收',
               value: summaryData.totalPartnerPayable,
               className: 'text-blue-600'
             }
@@ -2059,17 +1983,17 @@ export default function PaymentRequest() {
                         <TableCell colSpan={7} className="text-right font-bold whitespace-nowrap">合计</TableCell>
                         <TableCell className="font-bold text-primary text-center whitespace-nowrap">
                           <div>
-                            <CurrencyDisplay 
-                              value={Array.isArray(sortedRecords) ? sortedRecords.reduce((sum, r) => sum + (Number(r.payable_cost) || 0), 0) : 0} 
-                              className="text-primary" 
+                            <CurrencyDisplay
+                              value={Array.isArray(sortedRecords) ? sortedRecords.reduce((sum, r) => sum + (Number(r.payable_cost) || 0), 0) : 0}
+                              className="text-primary"
                             />
                           </div>
                           <div className="text-xs text-muted-foreground font-normal">(司机应收)</div>
                         </TableCell>
                         {Array.isArray(displayedPartners) && displayedPartners.map(p => {
-                          const total = Array.isArray(sortedRecords) 
+                          const total = Array.isArray(sortedRecords)
                             ? sortedRecords.reduce((sum, r) => {
-                                const cost = Array.isArray(r.partner_costs) 
+                                const cost = Array.isArray(r.partner_costs)
                                   ? r.partner_costs.find((c) => c.partner_id === p.id)?.payable_amount || 0
                                   : 0;
                                 return sum + (Number(cost) || 0);
@@ -2095,7 +2019,7 @@ export default function PaymentRequest() {
           </Card>
         </>
       )}
-      
+
       {/* ===== 分页组件 ===== */}
       {!isStale && (
         <PageSummaryPagination
@@ -2124,10 +2048,10 @@ export default function PaymentRequest() {
       {/* 对话框1: 运单详情对话框 */}
       {/* ✅ 使用公共运单详情组件 */}
           {viewingRecord && (
-        <WaybillDetailDialog 
-          isOpen={!!viewingRecord} 
-          onClose={() => setViewingRecord(null)} 
-          record={viewingRecord as unknown as import('@/types').LogisticsRecord} 
+        <WaybillDetailDialog
+          isOpen={!!viewingRecord}
+          onClose={() => setViewingRecord(null)}
+          record={viewingRecord as unknown as import('@/types').LogisticsRecord}
         />
           )}
 
@@ -2143,11 +2067,11 @@ export default function PaymentRequest() {
             const allRecordIds = new Set<string>();
             let totalDriverPayable = 0;
             let totalPartnerAmount = 0;
-            
+
             paymentPreviewData.sheets.forEach(sheet => {
               // 货主金额合计
               totalPartnerAmount += sheet.total_payable;
-              
+
               // 收集所有运单ID和司机应收
               sheet.records.forEach(({ record }) => {
                 if (!allRecordIds.has(record.id)) {
@@ -2156,9 +2080,9 @@ export default function PaymentRequest() {
                 }
               });
             });
-            
+
             const totalWaybillCount = allRecordIds.size;
-            
+
             return (
               <>
                 {/* 统计信息卡片 */}
@@ -2193,7 +2117,7 @@ export default function PaymentRequest() {
                     </div>
                   </CardContent>
                 </Card>
-                
+
                 <div className="max-h-[60vh] overflow-y-auto p-1">
               <Table>
                 <TableHeader>
@@ -2278,7 +2202,7 @@ export default function PaymentRequest() {
                           onBlur={(e) => {
                             const value = e.target.value;
                             if (value && value !== '-' && !isNaN(parseFloat(value))) {
-                              setTempDriverCost(parseFloat(parseFloat(value).toFixed(2)));
+                              setTempDriverCost(roundAmount(parseFloat(value)));
                             } else if (value === '' || value === '-') {
                               setTempDriverCost(0);
                             }
@@ -2290,7 +2214,7 @@ export default function PaymentRequest() {
                     </div>
                   </CardContent>
                 </Card>
-                
+
                 {/* 所有层级合作方 */}
                 {sortedCosts.map((cost, index) => {
                   const isHighest = cost.level === maxLevel;
@@ -2331,7 +2255,7 @@ export default function PaymentRequest() {
                                 const newCosts = [...tempPartnerCosts];
                                 const targetIndex = newCosts.findIndex(c => c.partner_id === cost.partner_id);
                                 if (value && value !== '-' && !isNaN(parseFloat(value))) {
-                                  newCosts[targetIndex].payable_amount = parseFloat(parseFloat(value).toFixed(2));
+                                  newCosts[targetIndex].payable_amount = roundAmount(parseFloat(value));
                                   setTempPartnerCosts(newCosts);
                                 } else {
                                   newCosts[targetIndex].payable_amount = 0;
@@ -2453,13 +2377,13 @@ export default function PaymentRequest() {
             </div>
           )}
           <DialogFooter>
-            <Button 
-              variant="outline" 
+            <Button
+              variant="outline"
               onClick={() => {
                 setEditChainData(null);
                 setAvailableChains([]);
                 setSelectedChainId('');
-              }} 
+              }}
               disabled={isSaving}
             >
               取消
@@ -2522,7 +2446,7 @@ export default function PaymentRequest() {
                           <p className="text-sm font-medium">{record.driver_name}</p>
                         </div>
                       </div>
-                      
+
                       {/* 司机应收金额 - 优先显示 */}
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 bg-green-50 p-3 rounded-md">
                         <div>
@@ -2558,7 +2482,7 @@ export default function PaymentRequest() {
                           />
                         </div>
                       </div>
-                      
+
                       {/* 合作方应收金额 */}
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 bg-blue-50 p-3 rounded-md">
                         <div>
@@ -2615,25 +2539,19 @@ export default function PaymentRequest() {
               <div className="flex items-center gap-2">
                 <span className="text-muted-foreground">司机应收合计：</span>
                 <span className="font-mono font-semibold text-green-700">
-                  ¥{batchCostRecords.reduce((sum, record) => {
-                    const value = parseFloat(record.new_driver_amount?.toString() || '0') || 0;
-                    return sum + value;
-                  }, 0).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  ¥{sumAmounts(batchCostRecords.map(record => record.new_driver_amount)).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </span>
               </div>
               <div className="flex items-center gap-2">
                 <span className="text-muted-foreground">合作方应收合计：</span>
                 <span className="font-mono font-semibold text-blue-700">
-                  ¥{batchCostRecords.reduce((sum, record) => {
-                    const value = parseFloat(record.new_amount?.toString() || '0') || 0;
-                    return sum + value;
-                  }, 0).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  ¥{sumAmounts(batchCostRecords.map(record => record.new_amount)).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </span>
               </div>
             </div>
             <div className="flex items-center gap-2">
-              <Button 
-                variant="outline" 
+              <Button
+                variant="outline"
                 onClick={() => {
                   setBatchModifyType(null);
                   setBatchCostRecords([]);
@@ -2721,8 +2639,8 @@ export default function PaymentRequest() {
             </div>
           </div>
           <DialogFooter>
-            <Button 
-              variant="outline" 
+            <Button
+              variant="outline"
               onClick={() => {
                 setBatchModifyType(null);
                 setBatchChainId('');
@@ -2745,7 +2663,7 @@ export default function PaymentRequest() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-      
+
       </div>
     </div>
   );

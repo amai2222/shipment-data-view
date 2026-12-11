@@ -42,7 +42,7 @@ export default function PermissionConfigPage() {
         function: userPermission.function_permissions || [],
         project: userPermission.project_permissions || [],
         data: userPermission.data_permissions || []
-      } : {};
+      } : undefined;
       return {
         ...user,
         permissions
@@ -53,7 +53,7 @@ export default function PermissionConfigPage() {
   // 处理保存权限
   const handleSavePermissions = async () => {
     try {
-      await savePermissions();
+      await savePermissions(roleTemplates, userPermissions);
       setHasChanges(false);
       toast({
         title: "保存成功",
@@ -86,7 +86,7 @@ export default function PermissionConfigPage() {
   };
 
   // 处理权限变化
-  const handleSetUserPermissions = (userId: string, permissions: any) => {
+  const handleSetUserPermissions = (_permissions: Record<string, any>) => {
     setHasChanges(true);
   };
 
@@ -180,7 +180,7 @@ export default function PermissionConfigPage() {
         <CardContent>
           <PermissionConfiguration
             users={usersWithPermissions}
-            roleTemplates={roleTemplatesArray}
+            roleTemplates={roleTemplates}
             userPermissions={userPermissions}
             hasChanges={hasChanges}
             onSave={handleSavePermissions}

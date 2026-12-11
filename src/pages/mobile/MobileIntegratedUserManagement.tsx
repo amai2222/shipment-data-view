@@ -10,6 +10,7 @@ import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { useOptimizedPermissions } from '@/hooks/useOptimizedPermissions';
+import { relaxedSupabase as supabase } from '@/lib/supabase-helpers';
 import { useToast } from '@/hooks/use-toast';
 import { Users, Settings, Eye, Edit, Trash2, Plus, Save, RefreshCw, Copy, Key, Shield, Search, Building2 } from 'lucide-react';
 import { MENU_PERMISSIONS, FUNCTION_PERMISSIONS } from '@/config/permissions';
@@ -31,8 +32,12 @@ interface UserWithPermissions {
   };
 }
 
+// 与 useOptimizedPermissions 返回的权限记录结构保持一致
+type UserPermission = ReturnType<typeof useOptimizedPermissions>['userPermissions'][number];
+
 export default function MobileIntegratedUserManagement() {
   const { toast } = useToast();
+  const { projects } = useProjects();
   const {
     loading,
     roleTemplates,
@@ -315,7 +320,7 @@ export default function MobileIntegratedUserManagement() {
     if (!selectedUserForPermission) return;
 
     try {
-      const updatedPermissions = [...userPermissions];
+      const updatedPermissions: UserPermission[] = [...userPermissions];
       const existingIndex = updatedPermissions.findIndex(p => p.user_id === selectedUserForPermission.id);
       
       if (existingIndex >= 0) {
@@ -339,7 +344,9 @@ export default function MobileIntegratedUserManagement() {
         };
       } else {
         const newProjectPerms = hasAccess ? [projectId] : [];
+        // 尚未入库的记录没有 id
         updatedPermissions.push({
+          id: '',
           user_id: selectedUserForPermission.id,
           project_permissions: newProjectPerms,
           menu_permissions: [],
@@ -348,7 +355,15 @@ export default function MobileIntegratedUserManagement() {
         });
       }
       
-      setUserPermissions(updatedPermissions);
+      // setUserPermissions 期望按 user_id 分组的权限记录
+      const permissionsByUser = updatedPermissions.reduce<Record<string, UserPermission[]>>((acc, perm) => {
+        if (!acc[perm.user_id]) {
+          acc[perm.user_id] = [];
+        }
+        acc[perm.user_id].push(perm);
+        return acc;
+      }, {});
+      setUserPermissions(permissionsByUser);
       setHasChanges(true);
       
       setSelectedUserForPermission({
@@ -396,7 +411,7 @@ export default function MobileIntegratedUserManagement() {
             <Button
               variant="outline"
               size="sm"
-              onClick={loadAllData}
+              onClick={() => loadAllData()}
               disabled={loading}
             >
               <RefreshCw className="h-4 w-4" />

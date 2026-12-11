@@ -943,8 +943,15 @@ export default function InvoiceRequestManagement() {
       // 获取chain_name
       let chainName = null;
       if (record.chain_id) {
-        const { data: chainData } = await supabase
-          .from('chains')
+        // `chains` 表未声明在生成的 supabase 类型中：此处用最小结构类型描述该查询
+        interface ChainNameQuery {
+          select(query: string): ChainNameQuery;
+          eq(column: string, value: unknown): ChainNameQuery;
+          single(): Promise<{ data: { name?: string | null } | null; error: { message?: string } | null }>;
+        }
+        const { data: chainData } = await (
+          supabase.from as unknown as (table: string) => ChainNameQuery
+        )('chains')
           .select('name')
           .eq('id', record.chain_id)
           .single();

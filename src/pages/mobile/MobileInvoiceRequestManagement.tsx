@@ -819,9 +819,10 @@ export default function MobileInvoiceRequestManagement() {
         unloading_location: string;
         loading_date: string | null;
         unloading_date: string | null;
-        goods_weight: number | null;
-        unit_price: number | null;
-        total_price: number | null;
+        loading_weight: number | null;
+        unloading_weight: number | null;
+        current_cost: number | null;
+        payable_cost: number | null;
         remarks: string | null;
         external_tracking_numbers: string[] | null;
         other_platform_names: string[] | null;
@@ -845,6 +846,7 @@ export default function MobileInvoiceRequestManagement() {
         bank_branch?: string | null;
       }
 
+      // 字段名与 logistics_records 表一致（2026-12-11 修正：原 goods_weight/unit_price/total_price 在表中不存在，详情一直为空）
       const logisticsRow = logisticsData as LogisticsRecordRow;
 
       // 查询项目信息
@@ -899,10 +901,10 @@ export default function MobileInvoiceRequestManagement() {
         unloading_location: logisticsRow.unloading_location,
         loading_date: logisticsRow.loading_date,
         unloading_date: logisticsRow.unloading_date,
-        loading_weight: logisticsRow.goods_weight,
-        unloading_weight: logisticsRow.goods_weight,
-        current_cost: logisticsRow.unit_price,
-        payable_cost: logisticsRow.total_price,
+        loading_weight: logisticsRow.loading_weight,
+        unloading_weight: logisticsRow.unloading_weight,
+        current_cost: logisticsRow.current_cost,
+        payable_cost: logisticsRow.payable_cost,
         license_plate: driverInfo.license_plate || '',
         driver_phone: driverInfo.phone || '',
         transport_type: null,

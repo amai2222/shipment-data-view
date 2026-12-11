@@ -83,11 +83,11 @@ export class DashboardDataService {
     reportDate: string
   ): Promise<{ data: DashboardData | null; error: Error | null }> {
     const cacheKey = `project-dashboard-${projectId}-${reportDate}`;
-    
+
     // 检查缓存
     const cached = this.cache.get(cacheKey);
     if (cached && Date.now() - cached.timestamp < this.CACHE_DURATION) {
-      return { data: cached.data, error: null };
+      return { data: cached.data as DashboardData | null, error: null };
     }
 
     try {
@@ -116,11 +116,11 @@ export class DashboardDataService {
     projectIds?: string[]
   ): Promise<{ data: OverviewDashboardData | null; error: Error | null }> {
     const cacheKey = `projects-overview-${reportDate}-${projectIds?.join(',') || 'all'}`;
-    
+
     // 检查缓存
     const cached = this.cache.get(cacheKey);
     if (cached && Date.now() - cached.timestamp < this.CACHE_DURATION) {
-      return { data: cached.data, error: null };
+      return { data: cached.data as OverviewDashboardData | null, error: null };
     }
 
     try {
@@ -151,11 +151,11 @@ export class DashboardDataService {
     days: number
   ): Promise<{ data: TrendData[] | null; error: Error | null }> {
     const cacheKey = `project-trend-${projectId}-${days}`;
-    
+
     // 检查缓存
     const cached = this.cache.get(cacheKey);
     if (cached && Date.now() - cached.timestamp < this.CACHE_DURATION) {
-      return { data: cached.data, error: null };
+      return { data: cached.data as TrendData[] | null, error: null };
     }
 
     try {

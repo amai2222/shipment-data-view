@@ -60,6 +60,7 @@ interface Driver {
   id_card_number: string | null;
   fleet_manager_id: string | null;
   fleet_manager_name: string | null;
+  remarks: string | null;
 }
 
 interface DriverFormData {
@@ -210,6 +211,7 @@ export default function DriverManagement() {
     driver_license_expire_date?: string;
     id_card_number?: string;
     fleet_manager_id?: string;
+    remarks?: string | null;
     fleet_manager?: {
       full_name?: string;
     };
@@ -260,7 +262,8 @@ export default function DriverManagement() {
       driver_license_expire_date: d.driver_license_expire_date,
       id_card_number: d.id_card_number,
       fleet_manager_id: d.fleet_manager_id,
-      fleet_manager_name: d.fleet_manager?.full_name || null
+      fleet_manager_name: d.fleet_manager?.full_name || null,
+      remarks: d.remarks ?? null
     }));
   };
 
@@ -399,9 +402,6 @@ export default function DriverManagement() {
       base_salary: '5000',
       salary_calculation_type: 'monthly',
       commission_rate: '10',
-      driver_license_number: '',
-      driver_license_expire_date: '',
-      qualification_certificate_expire_date: '',
       remarks: ''
     });
   };

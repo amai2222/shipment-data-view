@@ -48,7 +48,23 @@ export default function DataImportWithDuplicateCheck() {
         return;
       }
 
-      setProjects(projectsData || []);
+      setProjects(
+        (projectsData || []).map(p => ({
+          id: p.id,
+          name: p.name,
+          startDate: p.start_date,
+          endDate: p.end_date,
+          manager: '',
+          loadingAddress: p.loading_address || '',
+          unloadingAddress: p.unloading_address || '',
+          autoCode: p.auto_code,
+          financeManager: p.finance_manager || '',
+          projectStatus: p.project_status,
+          cargoType: p.cargo_type,
+          effectiveQuantityType: p.effective_quantity_type,
+          createdAt: p.created_at
+        }))
+      );
     } catch (error) {
       console.error('加载初始数据时出错:', error);
     }

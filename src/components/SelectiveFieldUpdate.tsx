@@ -27,6 +27,10 @@ import * as XLSX from 'xlsx';
 // 导入日期解析工具函数（符合主流规范：Excel数据是中国时区，解析为YYYY-MM-DD格式，后端转换为UTC存储）
 import { parseExcelDateEnhanced } from '@/utils/enhancedDateUtils';
 
+// parseExcelDateEnhanced 只接受 string | number | Date；其他类型传入时同样解析失败（返回 null）
+const toExcelDateValue = (value: unknown): string | number | Date | null =>
+  typeof value === 'string' || typeof value === 'number' || value instanceof Date ? value : null;
+
 interface SelectiveFieldUpdateProps {
   selectedProject: string;
   onUpdateSuccess: () => void;
@@ -166,7 +170,7 @@ const formatFieldValue = (value: unknown, fieldKey: string): string => {
   
   // 日期字段：使用日期解析函数处理Excel日期格式（数字序列号、Date对象、各种字符串格式）
   if (fieldKey === 'unloading_date' || fieldKey === 'loading_date') {
-    const parsedDate = parseExcelDateEnhanced(value);
+    const parsedDate = parseExcelDateEnhanced(toExcelDateValue(value));
     if (parsedDate) {
       return parsedDate; // 返回YYYY-MM-DD格式
     }
@@ -532,7 +536,7 @@ export default function SelectiveFieldUpdate({ selectedProject, onUpdateSuccess 
             if (value) {
               // 使用日期解析函数处理Excel日期（支持数字序列号、Date对象、各种字符串格式）
               // 返回YYYY-MM-DD格式的字符串（中国时区），后端会自动转换为UTC存储
-              const parsedDate = parseExcelDateEnhanced(value);
+              const parsedDate = parseExcelDateEnhanced(toExcelDateValue(value));
               if (parsedDate) {
                 updateData.unloading_date = parsedDate;
                 updatedFields.add('unloading_date');

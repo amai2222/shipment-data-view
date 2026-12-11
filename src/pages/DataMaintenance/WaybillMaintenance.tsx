@@ -93,7 +93,19 @@ export default function WaybillMaintenance() {
         .order('name');
 
       if (error) throw error;
-      setProjects(data || []);
+      setProjects(
+        (data || []).map(p => ({
+          id: p.id,
+          name: p.name,
+          startDate: p.start_date,
+          endDate: p.end_date,
+          manager: '',
+          loadingAddress: '',
+          unloadingAddress: '',
+          projectStatus: p.project_status,
+          createdAt: ''
+        }))
+      );
     } catch (error: unknown) {
       const errorMessage = error instanceof Error ? error.message : '加载项目失败';
       console.error('加载项目失败:', errorMessage);

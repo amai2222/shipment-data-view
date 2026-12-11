@@ -138,13 +138,11 @@ export default function ExpenseWriteoff() {
       
       if (error) throw error;
       
-      interface DriverData {
-        driver_name: string;
-      }
+      const driverNames: string[] = (data || [])
+        .map((d: { driver_name: string | null }) => d.driver_name)
+        .filter((name): name is string => typeof name === 'string');
 
-      const uniqueDrivers = Array.from(
-        new Set((data || []).map((d: DriverData) => d.driver_name))
-      ).map(name => ({ name }));
+      const uniqueDrivers = Array.from(new Set(driverNames)).map(name => ({ name }));
       
       setDrivers(uniqueDrivers);
     } catch (error: unknown) {

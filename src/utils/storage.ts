@@ -120,18 +120,18 @@ export class LocalStorage {
     localStorage.setItem("logistics_records", JSON.stringify(records));
   }
 
-  static addLogisticsRecord(record: Omit<LogisticsRecord, "id" | "autoNumber" | "createdAt">): LogisticsRecord {
+  static addLogisticsRecord(record: Omit<LogisticsRecord, "id" | "auto_number" | "created_at">): LogisticsRecord {
     const records = this.getLogisticsRecords();
     const today = new Date();
     const dateStr = today.toISOString().slice(0, 10).replace(/-/g, "");
-    const todayRecords = records.filter(r => r.autoNumber.startsWith(dateStr));
+    const todayRecords = records.filter(r => r.auto_number.startsWith(dateStr));
     const sequenceNumber = (todayRecords.length + 1).toString().padStart(3, "0");
     
     const newRecord: LogisticsRecord = {
       ...record,
       id: `record_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
-      autoNumber: `${dateStr}-${sequenceNumber}`,
-      createdAt: new Date().toISOString(),
+      auto_number: `${dateStr}-${sequenceNumber}`,
+      created_at: new Date().toISOString(),
     };
     records.push(newRecord);
     this.saveLogisticsRecords(records);
@@ -157,7 +157,7 @@ export class LocalStorage {
     const records = this.getLogisticsRecords();
     const today = new Date();
     const dateStr = today.toISOString().slice(0, 10).replace(/-/g, "");
-    const todayRecords = records.filter(r => r.autoNumber.startsWith(dateStr));
+    const todayRecords = records.filter(r => r.auto_number.startsWith(dateStr));
     const sequenceNumber = (todayRecords.length + 1).toString().padStart(3, "0");
     return `${dateStr}-${sequenceNumber}`;
   }

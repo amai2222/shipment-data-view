@@ -22,12 +22,15 @@ import { PermissionVisualizer } from '../PermissionVisualizer';
 import { ProjectPermissionManager } from '../ProjectPermissionManager';
 import { useProjects } from '@/hooks/useProjects';
 import { UserWithPermissions } from '@/types/index';
-import { RoleTemplate } from '@/types/permission';
+import { RoleTemplate } from '@/types/permissions';
 import { UserCardSelector } from '../UserCardSelector';
 import { PermissionConfigDialog } from '../PermissionConfigDialog';
 import { PermissionDatabaseService } from '@/services/PermissionDatabaseService';
 import { useOptimizedPermissions } from '@/hooks/useOptimizedPermissions';
 import { PermissionChangeConfirmDialog } from '../PermissionChangeConfirmDialog';
+
+// 与 useOptimizedPermissions 返回的权限记录结构保持一致
+type UserPermission = ReturnType<typeof useOptimizedPermissions>['userPermissions'][number];
 
 interface PermissionConfigurationProps {
   users: UserWithPermissions[];
@@ -71,7 +74,7 @@ export function PermissionConfiguration({
     return users.map(user => {
       // 查找用户的权限记录
       const userPermission = realtimeUserPermissions.find(perm => perm.user_id === user.id);
-      const roleTemplate = realtimeRoleTemplates[user.role] || {};
+      const roleTemplate: Partial<RoleTemplate> = realtimeRoleTemplates[user.role] || {};
       
       // 修复：当用户权限为空数组时，也使用角色模板
       const hasUserPermission = userPermission && (
@@ -98,7 +101,7 @@ export function PermissionConfiguration({
   // 复制权限（包括项目分配）
   const handleCopyPermissions = async (sourceUserId: string, targetUserId: string) => {
     try {
-      const sourcePermissions = realtimeUserPermissions.find(perm => perm.user_id === sourceUserId) || {};
+      const sourcePermissions: Partial<UserPermission> = realtimeUserPermissions.find(perm => perm.user_id === sourceUserId) || {};
       
       // 复制用户权限
       const { error: userPermError } = await supabase
@@ -228,7 +231,8 @@ export function PermissionConfiguration({
           type: 'user_permission',
           userId: userId,
           userName: user.full_name,
-          oldValue: user.permissions,
+          // hook 返回的 User 不含 permissions 字段，需从合并后的列表取该用户当前的权限作为旧值
+          oldValue: usersWithPermissions.find(u => u.id === userId)?.permissions,
           newValue: permissions,
           description: `修改用户权限: ${user.full_name}`
         }];
@@ -355,7 +359,7 @@ export function PermissionConfiguration({
                             {(() => {
                               // 使用统一的权限计算逻辑
                               const userPermission = realtimeUserPermissions.find(perm => perm.user_id === user.id);
-                              const roleTemplate = realtimeRoleTemplates[user.role] || {};
+                              const roleTemplate: Partial<RoleTemplate> = realtimeRoleTemplates[user.role] || {};
                               
                               // 计算实际生效的权限数量（用户自定义权限优先，否则使用角色模板权限）
                               const effectivePermissions = {
@@ -486,7 +490,7 @@ export function PermissionConfiguration({
                     userRole={selectedUser.role}
                     userProjectPermissions={selectedUser.permissions?.project || []}
                     onPermissionChange={(projectId, hasAccess) => {
-                      const currentPermissions = realtimeUserPermissions.find(perm => perm.user_id === selectedUser.id) || {};
+                      const currentPermissions: Partial<UserPermission> = realtimeUserPermissions.find(perm => perm.user_id === selectedUser.id) || {};
                       const newProjectPermissions = hasAccess 
                         ? [...(currentPermissions.project_permissions || []), projectId]
                         : (currentPermissions.project_permissions || []).filter(p => p !== projectId);
@@ -508,7 +512,7 @@ export function PermissionConfiguration({
                       data: realtimeRoleTemplates[selectedUser.role]?.data_permissions || []
                     }}
                     onPermissionChange={(type, key, checked) => {
-                      const currentPermissions = realtimeUserPermissions.find(perm => perm.user_id === selectedUser.id) || {};
+                      const currentPermissions: Partial<UserPermission> = realtimeUserPermissions.find(perm => perm.user_id === selectedUser.id) || {};
                       const newPermissions = {
                         ...currentPermissions,
                         [`${type}_permissions`]: checked 

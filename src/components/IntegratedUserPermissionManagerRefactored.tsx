@@ -17,6 +17,8 @@ import { PermissionConfiguration } from './permissions/PermissionConfiguration';
 import { RoleTemplateManager } from './permissions/RoleTemplateManager';
 import { ContractPermissionManager } from './contracts/ContractPermissionManagerEnhanced';
 import { PermissionQuickActions } from './PermissionQuickActions';
+import { RoleTemplate } from '@/types/permissions';
+import { RoleTemplate as ManagerRoleTemplate } from '@/types/permission';
 
 interface UserWithPermissions {
   id: string;
@@ -55,7 +57,7 @@ export function IntegratedUserPermissionManager() {
   const usersWithPermissions = useMemo(() => {
     return users.map(user => {
       const userPerms = userPermissions[user.id] || {};
-      const roleTemplate = roleTemplates[user.role] || {};
+      const roleTemplate: Partial<RoleTemplate> = roleTemplates[user.role] || {};
       
       return {
         ...user,
@@ -235,8 +237,9 @@ export function IntegratedUserPermissionManager() {
 
         {/* 角色模板标签页 */}
         <TabsContent value="templates" className="space-y-6">
+          {/* RoleTemplateManager 的属性类型要求 id/color/is_system 等字段，但 hook 查询的数据里没有、组件内部也不读取，这里仅做类型对齐 */}
           <RoleTemplateManager
-            roleTemplates={roleTemplates}
+            roleTemplates={roleTemplates as Record<string, ManagerRoleTemplate>}
             onUpdate={handleUpdateRoleTemplates}
           />
         </TabsContent>

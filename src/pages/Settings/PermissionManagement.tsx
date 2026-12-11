@@ -45,7 +45,7 @@ interface Project {
 
 interface UserPermission {
   user_id: string;
-  project_id: string | null;
+  project_id?: string | null;
   menu_permissions: string[];
   function_permissions: string[];
 }
@@ -180,7 +180,7 @@ export default function PermissionManagement() {
   // 切换角色模板权限
   const toggleRolePermission = (type: 'menu' | 'function', key: string) => {
     setRoleTemplates(prev => {
-      const current = prev[selectedRole] || { role: selectedRole, menu_permissions: [], function_permissions: [] };
+      const current = prev[selectedRole] || { role: selectedRole, menu_permissions: [], function_permissions: [], project_permissions: [], data_permissions: [] };
       const field = type === 'menu' ? 'menu_permissions' : 'function_permissions';
       const newPermissions = current[field].includes(key)
         ? current[field].filter(p => p !== key)
@@ -200,10 +200,12 @@ export default function PermissionManagement() {
   // 切换用户权限
   const toggleUserPermission = (type: 'menu' | 'function', key: string) => {
     setUserPermissions(prev => {
-      const existing = prev.find(
-        p => p.user_id === selectedUser && 
-        (selectedProject ? p.project_id === selectedProject : p.project_id === null)
-      );
+      // prev 是按 user_id 分组的权限记录
+      const userPermissionList = prev[selectedUser] || [];
+      const matchesProject = (p: UserPermission) =>
+        selectedProject ? p.project_id === selectedProject : p.project_id === null;
+
+      const existing = userPermissionList.find(matchesProject);
 
       const field = type === 'menu' ? 'menu_permissions' : 'function_permissions';
       
@@ -212,22 +214,27 @@ export default function PermissionManagement() {
         const newPermissions = existing[field].includes(key)
           ? existing[field].filter(p => p !== key)
           : [...existing[field], key];
-          
-        return prev.map(p => 
-          p.user_id === selectedUser && 
-          (selectedProject ? p.project_id === selectedProject : p.project_id === null)
-            ? { ...p, [field]: newPermissions }
-            : p
-        );
+
+        return {
+          ...prev,
+          [selectedUser]: userPermissionList.map(p =>
+            matchesProject(p)
+              ? { ...p, [field]: newPermissions }
+              : p
+          )
+        };
       } else {
-        // 创建新权限记录
-        const newPermission: UserPermission = {
+        // 创建新权限记录（尚未入库，没有 id）
+        const newPermission = {
+          id: '',
           user_id: selectedUser,
           project_id: selectedProject,
+          project_permissions: [] as string[],
+          data_permissions: [] as string[],
           menu_permissions: type === 'menu' ? [key] : [],
           function_permissions: type === 'function' ? [key] : []
         };
-        return [...prev, newPermission];
+        return { ...prev, [selectedUser]: [...userPermissionList, newPermission] };
       }
     });
     setHasChanges(true);

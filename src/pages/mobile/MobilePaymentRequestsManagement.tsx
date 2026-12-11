@@ -12,6 +12,7 @@ import { MobileLayout } from '@/components/mobile/MobileLayout';
 import { MobileCard } from '@/components/mobile/MobileCard';
 import { useNavigate } from 'react-router-dom';
 import { MobileApprovalStatusCard } from '@/components/mobile/MobileApprovalStatusCard';
+import { cn } from '@/lib/utils';
 
 interface PaymentRequest {
   id: string;

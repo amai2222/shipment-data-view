@@ -2,7 +2,7 @@
 // 描述: [rz64l-Final-V3] 完整版。根据用户要求，重命名并美化了主标题和卡片，
 //       优化了项目卡片中的单位显示，并增加了日期上下文信息。
 
-import { useState, useMemo, Fragment } from 'react';
+import { useState, useMemo, Fragment, useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
@@ -311,16 +311,20 @@ export default function ProjectsOverview() {
     staleTime: 2 * 60 * 1000, // 2分钟缓存
     gcTime: 10 * 60 * 1000, // 10分钟保留（原 cacheTime 已废弃）
     refetchOnWindowFocus: false,
-    retry: 1,
-    onError: (error: unknown) => {
+    retry: 1
+  });
+
+  // react-query v5 已移除 useQuery 的 onError 选项，查询失败时的提示改由 effect 处理
+  useEffect(() => {
+    if (error) {
       console.error('查询错误:', error);
       toast({ 
         title: "加载失败", 
-        description: `加载看板数据失败: ${error?.message || '未知错误'}`, 
+        description: `加载看板数据失败: ${error.message || '未知错误'}`,
         variant: "destructive" 
       });
     }
-  });
+  }, [error, toast]);
 
   // 链路数据：页面级只查一次，卡片按 project_id 取用
   const projectChains = useProjectChains();

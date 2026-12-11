@@ -364,6 +364,47 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       let loginError: string | undefined;
 
       if (!usernameOrEmail.includes('@')) {
+        // 用户名登录：先在本地 profiles 里把用户名换成邮箱，再走邮箱密码登录。
+        // 原先直接调用线上 username-login 拿到的令牌由线上签发，
+        // 当前后端的登录服务是本地的，校验不过这个令牌（提示"登录失败，请重试"）。
+        // 这里用 fetch 而不是 supabase.from()：未登录时 supabase-js 会带上线上签名的 anon 令牌，
+        // 本地后端的签名密钥不同，会直接返回 401（JWSInvalidSignature）。
+        const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string;
+        const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string;
+        let localProfile: { email?: string | null; is_active?: boolean | null } | null = null;
+        let profileLookupFailed = false;
+        try {
+          const resp = await fetch(
+            `${supabaseUrl}/rest/v1/profiles?select=email,is_active&username=eq.${encodeURIComponent(usernameOrEmail)}`,
+            { headers: { apikey: anonKey, Accept: 'application/vnd.pgrst.object+json' } }
+          );
+          if (resp.ok) {
+            localProfile = (await resp.json()) as typeof localProfile;
+          } else if (resp.status !== 406) {
+            // 406 = 没有这个用户名（或多行），属于正常查不到；其它状态码才是查询本身失败
+            profileLookupFailed = true;
+          }
+        } catch {
+          profileLookupFailed = true;
+        }
+        if (profileLookupFailed) {
+          console.warn('用户名登录：本地用户查询失败，回退到 username-login');
+        }
+
+        if (localProfile && localProfile.is_active === false) {
+          // 与原 username-login 的校验保持一致：已停用的账号不允许登录
+          loginError = '用户名或密码错误';
+        } else if (localProfile?.email) {
+          const localEmail = localProfile.email;
+          const { error: authError } = await supabase.auth.signInWithPassword({
+            email: localEmail,
+            password,
+          });
+          if (authError) {
+            console.warn('用户名登录：本地密码登录失败', authError.code, authError.message);
+            loginError = '用户名或密码错误';
+          }
+        } else {
         const { data, error } = await supabase.functions.invoke('username-login', {
           body: { username: usernameOrEmail, password }
         });
@@ -376,6 +417,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           if (setErr) {
             loginError = '登录失败，请重试';
           }
+        }
         }
       } else {
         const { error: authError } = await supabase.auth.signInWithPassword({

@@ -9,7 +9,7 @@ import { Separator } from '@/components/ui/separator';
 import { MobileLayout } from '@/components/mobile/MobileLayout';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/hooks/use-toast';
-import { useSimplePermissions } from '@/hooks/useSimplePermissions';
+import { useUnifiedPermissions } from '@/hooks/useUnifiedPermissions';
 import { 
   ArrowLeft,
   User,
@@ -37,6 +37,27 @@ import {
   Battery,
   Fingerprint
 } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
+
+interface SettingsItem {
+  id: string;
+  title: string;
+  description: string;
+  icon: LucideIcon;
+  action?: () => void;
+  showChevron?: boolean;
+  requiresPermission?: boolean;
+  roles?: string[];
+  toggle?: boolean;
+  value?: boolean;
+  onChange?: (value: boolean) => void;
+}
+
+interface SettingsGroup {
+  title: string;
+  description?: string;
+  items: SettingsItem[];
+}
 
 export default function MobileSettings() {
   const navigate = useNavigate();
@@ -72,7 +93,7 @@ export default function MobileSettings() {
   });
 
   // 设置项配置 - 对标桌面端设置菜单结构
-  const settingsGroups = [
+  const settingsGroups: SettingsGroup[] = [
     {
       title: '个人设置',
       items: [

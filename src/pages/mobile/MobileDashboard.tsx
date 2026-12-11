@@ -70,7 +70,7 @@ export default function MobileDashboard() {
     
     // 按日期范围过滤（1970-01-01到现在）
     filtered = filtered.filter(record => {
-      const dateStr = getValidDateString(record.loadingDate);
+      const dateStr = getValidDateString(record.loading_date);
       if (!dateStr) return false;
       const recordDate = new Date(dateStr);
       return recordDate >= dateRange.from && recordDate <= dateRange.to;
@@ -78,7 +78,7 @@ export default function MobileDashboard() {
     
     // 按项目过滤
     if (selectedProjectId !== "all") {
-      filtered = filtered.filter(record => record.projectId === selectedProjectId);
+      filtered = filtered.filter(record => record.project_id === selectedProjectId);
     }
     
     return filtered;
@@ -87,10 +87,10 @@ export default function MobileDashboard() {
   // 统计概览
   const overviewStats = useMemo(() => {
     const totalRecords = filteredRecords.length;
-    const totalWeight = filteredRecords.reduce((sum, record) => sum + record.loadingWeight, 0);
+    const totalWeight = filteredRecords.reduce((sum, record) => sum + record.loading_weight, 0);
     const totalCost = filteredRecords.reduce((sum, record) => 
-      sum + (record.currentFee || 0) + (record.extraFee || 0), 0);
-    const actualTransportCount = filteredRecords.filter(r => r.transportType === "实际运输").length;
+      sum + (record.current_cost || 0) + (record.extra_cost || 0), 0);
+    const actualTransportCount = filteredRecords.filter(r => r.transport_type === "实际运输").length;
     
     return {
       totalRecords,
@@ -106,7 +106,7 @@ export default function MobileDashboard() {
     const statsMap = new Map<string, number>();
     
     filteredRecords.forEach(record => {
-      const date = getValidDateString(record.loadingDate);
+      const date = getValidDateString(record.loading_date);
       if (!date) return;
       const current = statsMap.get(date) || 0;
       statsMap.set(date, current + 1);

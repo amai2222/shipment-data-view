@@ -8,6 +8,21 @@
 import { useState, useEffect, useCallback, useMemo, Fragment } from 'react';
 import type { MouseEvent } from 'react';
 import { relaxedSupabase as supabase } from '@/lib/supabase-helpers';
+import * as paymentApi from '@/services/paymentInvoiceApi';
+import {
+  listProjectsOrderedByName,
+  listProjects,
+  listProjectPartnersWithChain,
+  listPartners,
+  getLogisticsRecordById,
+  getProjectById,
+  getChainNameById,
+  getDriverById,
+  listPaymentRequestIdsByStatus,
+  listPaymentRequestIdsByStatuses,
+  approvePaymentRequestStatus,
+  resetPaidPaymentRequestsToPending,
+} from '@/services/paymentInvoice/queriesPayment';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Badge } from '@/components/ui/badge';
@@ -129,7 +144,7 @@ export default function PaymentRequestsList() {
     setLoading(true);
     try {
       // ✅ 修改：直接传递中国时区日期字符串，后端函数会处理时区转换
-      const { data, error } = await supabase.rpc('get_payment_requests_filtered_1120', {
+      const { data, error } = await paymentApi.getPaymentRequestsFiltered(supabase, {
         p_request_id: filters.requestId || null,
         p_waybill_number: filters.waybillNumber || null,
         p_driver_name: filters.driverName || null,
@@ -170,7 +185,7 @@ export default function PaymentRequestsList() {
         requestsData.map(async (item) => {
           try {
             // 获取申请单的详细数据
-            const { data: detailData } = await supabase.rpc('get_payment_request_data_v2_1124', {
+            const { data: detailData } = await paymentApi.getPaymentRequestDataV2(supabase, {
               p_record_ids: item.logistics_record_ids
             });
             
@@ -318,16 +333,13 @@ export default function PaymentRequestsList() {
   const fetchProjects = useCallback(async () => {
     setLoadingProjects(true);
     try {
-      const { data, error } = await supabase
-        .from('projects')
-        .select('id, name')
-        .order('name');
+      const { data, error } = await listProjectsOrderedByName(supabase);
       
       if (error) throw error;
       setProjects(data || []);
       
       // 加载动态平台选项
-      const { data: platformsData } = await supabase.rpc('get_all_used_platforms');
+      const { data: platformsData } = await paymentApi.getAllUsedPlatforms(supabase);
       if (platformsData) {
         const fixedPlatforms = ['本平台', '中科智运', '中工智云', '可乐公司', '盼盼集团'];
         const dynamicPlatforms = (platformsData as {platform_name: string; usage_count: number}[]).filter(
@@ -417,7 +429,7 @@ export default function PaymentRequestsList() {
     
     try {
       const selectedRequestIds = Array.from(selection.selectedIds);
-      const { data, error } = await supabase.rpc('batch_approve_payment_requests_1126', {
+      const { data, error } = await paymentApi.batchApprovePaymentRequests(supabase, {
         p_request_ids: selectedRequestIds
       });
 
@@ -463,7 +475,7 @@ export default function PaymentRequestsList() {
     
     try {
       const selectedRequestIds = Array.from(selection.selectedIds);
-      const { data, error } = await supabase.rpc('batch_pay_payment_requests_1126', {
+      const { data, error } = await paymentApi.batchPayPaymentRequests(supabase, {
         p_request_ids: selectedRequestIds
       });
 
@@ -501,7 +513,7 @@ export default function PaymentRequestsList() {
 
     try {
       setExportingId(requestId);
-      const { data, error } = await supabase.rpc('rollback_payment_request_approval_1126', {
+      const { data, error } = await paymentApi.rollbackPaymentRequestApproval(supabase, {
         p_request_id: requestId
       });
 
@@ -566,7 +578,7 @@ export default function PaymentRequestsList() {
     e.stopPropagation();
     try {
       setExportingId(req.id);
-      const { data, error } = await supabase.functions.invoke('export-excel', { body: { requestId: req.request_id } });
+      const { data, error } = await paymentApi.exportPaymentExcel(supabase, { requestId: req.request_id });
       if (error) {
         let errorMessage = error.message;
         try { 
@@ -602,7 +614,7 @@ export default function PaymentRequestsList() {
       setExportingId(req.id);
       
       // 使用Excel导出功能的数据结构 - 确保与Excel完全一致
-      const { data: excelData, error } = await supabase.rpc('get_payment_request_data_v2_1124', {
+      const { data: excelData, error } = await paymentApi.getPaymentRequestDataV2(supabase, {
         p_record_ids: req.logistics_record_ids
       });
 
@@ -617,14 +629,9 @@ export default function PaymentRequestsList() {
         const records: unknown[] = Array.isArray((requestData as { records?: unknown[] })?.records) ? (requestData as { records: unknown[] }).records : [];
 
         // ✅ 先获取项目合作方信息，用于确定上下级关系
-        const { data: projectsData } = await supabase.from('projects').select('id, name');
-        const { data: projectPartnersData } = await supabase.from('project_partners').select(`
-          project_id,
-          partner_id,
-          level,
-          partner_chains!inner(chain_name)
-        `);
-        const { data: partnersData } = await supabase.from('partners').select('id, name, full_name');
+        const { data: projectsData } = await listProjects(supabase);
+        const { data: projectPartnersData } = await listProjectPartnersWithChain(supabase);
+        const { data: partnersData } = await listPartners(supabase);
         
         const projectsByName = new Map((projectsData || []).map(p => [p.name, p.id]));
         const partnersById = new Map((partnersData || []).map(p => [p.id, p]));
@@ -1159,7 +1166,7 @@ export default function PaymentRequestsList() {
       setExportingId(req.id);
       
       // 调用新的付款函数（会同时更新申请单和运单状态）
-      const { data, error } = await supabase.rpc('pay_payment_request_1126', {
+      const { data, error } = await paymentApi.payPaymentRequest(supabase, {
         p_request_id: req.request_id
       });
 
@@ -1208,7 +1215,7 @@ export default function PaymentRequestsList() {
       setExportingId(req.id);
       
       // 调用新的取消付款函数
-      const { data, error } = await supabase.rpc('cancel_payment_request_1126', {
+      const { data, error } = await paymentApi.cancelPaymentRequest(supabase, {
         p_request_id: req.request_id
       });
 
@@ -1236,10 +1243,7 @@ export default function PaymentRequestsList() {
       setExportingId(req.id);
       
       // 更新申请状态为已审批
-      const { error } = await supabase
-        .from('payment_requests')
-        .update({ status: 'Approved' })
-        .eq('id', req.id);
+      const { error } = await approvePaymentRequestStatus(supabase, req.id);
       
       if (error) {
         console.error('审批失败:', error);
@@ -1267,7 +1271,7 @@ export default function PaymentRequestsList() {
     setTotalPartnerAmount(0);
 
     try {
-      const { data: rpcData, error } = await supabase.rpc('get_payment_request_data_v2_1124', {
+      const { data: rpcData, error } = await paymentApi.getPaymentRequestDataV2(supabase, {
         p_record_ids: request.logistics_record_ids,
       });
 
@@ -1387,11 +1391,7 @@ export default function PaymentRequestsList() {
   const fetchFullLogisticsRecord = useCallback(async (recordId: string): Promise<LogisticsRecord | null> => {
     try {
       // 分别查询运单、项目和司机信息，避免关系冲突
-      const { data: logisticsData, error: logisticsError } = await supabase
-        .from('logistics_records')
-        .select('*')
-        .eq('id', recordId)
-        .single();
+      const { data: logisticsData, error: logisticsError } = await getLogisticsRecordById(supabase, recordId);
 
       if (logisticsError) throw logisticsError;
       if (!logisticsData) return null;
@@ -1399,33 +1399,21 @@ export default function PaymentRequestsList() {
       // 查询项目信息
       let projectName = '';
       if (logisticsData.project_id) {
-        const { data: projectData } = await supabase
-          .from('projects')
-          .select('id, name')
-          .eq('id', logisticsData.project_id)
-          .single();
+        const { data: projectData } = await getProjectById(supabase, logisticsData.project_id);
         projectName = projectData?.name || '';
       }
 
       // 查询合作链路信息
       let chainName: string | null = null;
       if (logisticsData.chain_id) {
-        const { data: chainData } = await supabase
-          .from('partner_chains')
-          .select('chain_name')
-          .eq('id', logisticsData.chain_id)
-          .single();
+        const { data: chainData } = await getChainNameById(supabase, logisticsData.chain_id);
         chainName = chainData?.chain_name || null;
       }
 
       // 查询司机信息
       let driverInfo: { id?: string; name?: string; license_plate?: string; phone?: string } = {};
       if (logisticsData.driver_id) {
-        const { data: driverData } = await supabase
-          .from('drivers')
-          .select('id, name, license_plate, phone')
-          .eq('id', logisticsData.driver_id)
-          .single();
+        const { data: driverData } = await getDriverById(supabase, logisticsData.driver_id);
         driverInfo = driverData || {};
       }
 
@@ -1537,10 +1525,7 @@ export default function PaymentRequestsList() {
     try {
       let idsToCancel: string[] = [];
       if (selection.mode === 'all_filtered') {
-        const { data: allRequests, error: fetchError } = await supabase
-          .from('payment_requests')
-          .select('request_id')
-          .eq('status', 'Paid');
+        const { data: allRequests, error: fetchError } = await listPaymentRequestIdsByStatus(supabase, 'Paid');
         if (fetchError) throw fetchError;
         idsToCancel = allRequests.map(r => r.request_id);
       } else {
@@ -1555,11 +1540,7 @@ export default function PaymentRequestsList() {
       }
 
       // 将申请单状态回滚到 Pending（待审批）
-      const { error } = await supabase
-        .from('payment_requests')
-        .update({ status: 'Pending', updated_at: new Date().toISOString() })
-        .in('request_id', idsToCancel)
-        .eq('status', 'Paid');
+      const { error } = await resetPaidPaymentRequestsToPending(supabase, idsToCancel);
 
       if (error) throw error;
 
@@ -1583,10 +1564,7 @@ export default function PaymentRequestsList() {
     try {
       let idsToDelete: string[] = [];
       if (selection.mode === 'all_filtered') {
-        const { data: allRequests, error: fetchError } = await supabase
-          .from('payment_requests')
-          .select('request_id')
-          .in('status', ['Pending', 'Approved']);
+        const { data: allRequests, error: fetchError } = await listPaymentRequestIdsByStatuses(supabase, ['Pending', 'Approved']);
         if (fetchError) throw fetchError;
         idsToDelete = allRequests.map(r => r.request_id);
       } else {
@@ -1601,7 +1579,7 @@ export default function PaymentRequestsList() {
       }
 
       // 调用删除函数
-      const { data, error } = await supabase.rpc('void_and_delete_payment_requests_1126', { 
+      const { data, error } = await paymentApi.voidAndDeletePaymentRequests(supabase, {
         p_request_ids: idsToDelete 
       });
 

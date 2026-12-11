@@ -70,35 +70,35 @@ export class DataMigration {
       for (const record of localRecords) {
         try {
           // 通过名称找到对应的项目和司机
-          const project = supabaseProjects.find(p => p.name === record.projectName);
-          const driver = supabaseDrivers.find(d => d.name === record.driverName);
-          
+          const project = supabaseProjects.find(p => p.name === record.project_name);
+          const driver = supabaseDrivers.find(d => d.name === record.driver_name);
+
           if (project && driver) {
             await SupabaseStorage.addLogisticsRecord({
-              projectId: project.id,
-              projectName: record.projectName,
-              loadingDate: record.loadingDate,
-              loadingLocation: record.loadingLocation,
-              unloadingLocation: record.unloadingLocation,
-              driverId: driver.id,
-              driverName: record.driverName,
-              licensePlate: record.licensePlate,
-              driverPhone: record.driverPhone,
-              loadingWeight: record.loadingWeight,
-              unloadingDate: record.unloadingDate,
-              unloadingWeight: record.unloadingWeight,
-              transportType: record.transportType,
-              currentFee: record.currentFee,
-              extraFee: record.extraFee,
-              payableFee: record.payableFee,
+              project_id: project.id,
+              project_name: record.project_name,
+              loading_date: record.loading_date,
+              loading_location: record.loading_location,
+              unloading_location: record.unloading_location,
+              driver_id: driver.id,
+              driver_name: record.driver_name,
+              license_plate: record.license_plate,
+              driver_phone: record.driver_phone,
+              loading_weight: record.loading_weight,
+              unloading_date: record.unloading_date,
+              unloading_weight: record.unloading_weight,
+              transport_type: record.transport_type,
+              current_cost: record.current_cost,
+              extra_cost: record.extra_cost,
+              payable_cost: record.payable_cost,
               remarks: record.remarks,
-              createdByUserId: 'migrated-user', // 迁移用户标识
+              created_by_user_id: 'migrated-user', // 迁移用户标识
             });
           } else {
-            console.warn('Could not find project or driver for record:', record.autoNumber);
+            console.warn('Could not find project or driver for record:', record.auto_number);
           }
         } catch (error) {
-          console.warn('Record already exists:', record.autoNumber);
+          console.warn('Record already exists:', record.auto_number);
         }
       }
 

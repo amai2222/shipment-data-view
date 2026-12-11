@@ -26,6 +26,7 @@ interface LocationCardProps {
 }
 
 // 声明全局百度地图类型
+// 注意：Window.BMap 属于全局声明合并，本项目各文件中的声明必须完全一致，此处为所有用到的成员的超集
 declare global {
   interface Window {
     BMap: {
@@ -33,18 +34,76 @@ declare global {
         centerAndZoom: (point: { lng: number; lat: number }, zoom: number) => void;
         addOverlay: (overlay: unknown) => void;
         removeOverlay: (overlay: unknown) => void;
+        clearOverlays: () => void;
+        getViewport: (points: { lng: number; lat: number }[]) => {
+          center: { lng: number; lat: number };
+          zoom: number;
+        };
+        setViewport: (points: { lng: number; lat: number }[]) => void;
         enableScrollWheelZoom: (enable: boolean) => void;
+        enableDragging: (enable: boolean) => void;
+        enableDoubleClickZoom: (enable: boolean) => void;
+        enableKeyboard: (enable: boolean) => void;
+        addControl: (control: unknown) => void;
+        setMapType: (type: unknown) => void;
+        openInfoWindow: (infoWindow: unknown, point: { lng: number; lat: number }) => void;
+        closeInfoWindow: () => void;
+        addEventListener: (event: string, handler: () => void) => void;
+        panTo: (point: { lng: number; lat: number }) => void;
       };
       Point: new (lng: number, lat: number) => { lng: number; lat: number };
       Marker: new (point: { lng: number; lat: number }, options?: {
         icon?: unknown;
         title?: string;
+        enableDragging?: boolean;
+      }) => {
+        setLabel: (label: unknown) => void;
+        addEventListener: (event: string, handler: (e: { domEvent?: { stopPropagation?: () => void } }) => void) => void;
+      };
+      Polyline: new (points: { lng: number; lat: number }[], options?: {
+        strokeColor?: string;
+        strokeWeight?: number;
+        strokeOpacity?: number;
+        strokeStyle?: string;
       }) => unknown;
       Icon: new (url: string, size: { width: number; height: number }, options?: {
-        anchor?: { x: number; y: number };
+        anchor?: { width: number; height: number };
       }) => unknown;
       Size: new (width: number, height: number) => { width: number; height: number };
+      NavigationControl: new (options?: {
+        anchor?: unknown;
+        type?: unknown;
+      }) => unknown;
+      ScaleControl: new (options?: {
+        anchor?: unknown;
+      }) => unknown;
+      MapTypeControl: new (options?: {
+        anchor?: unknown;
+        mapTypes?: unknown[];
+      }) => unknown;
+      InfoWindow: new (content: string, options?: {
+        width?: number;
+        height?: number | string;
+        title?: string;
+      }) => {
+        open: (map: unknown, point: { lng: number; lat: number }) => void;
+        close: () => void;
+      };
+      Label: new (content: string, options?: {
+        offset?: { width: number; height: number };
+        position?: { lng: number; lat: number };
+        style?: Record<string, string>;
+      }) => {
+        setStyle: (style: Record<string, string>) => void;
+        setPosition: (point: { lng: number; lat: number }) => void;
+      };
     };
+    BMap_ANCHOR_TOP_LEFT?: unknown;
+    BMap_ANCHOR_BOTTOM_LEFT?: unknown;
+    BMap_ANCHOR_TOP_RIGHT?: unknown;
+    BMAP_NORMAL_MAP?: unknown;
+    BMAP_SATELLITE_MAP?: unknown;
+    BMAP_HYBRID_MAP?: unknown;
   }
 }
 

@@ -60,7 +60,9 @@ export default function VehicleBalance() {
 
       // ✅ 为每个车辆查询真实的收支数据
       interface Vehicle {
+        id: string;
         license_plate: string;
+        driver?: Array<{ driver?: { name: string } | null } | null> | null;
       }
 
       const balanceData: VehicleBalance[] = await Promise.all(
