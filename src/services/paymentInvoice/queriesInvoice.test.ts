@@ -41,7 +41,6 @@ function makeMock(data: unknown = null, error: unknown = null) {
 }
 
 const RECORD_IDS = ['REC-1', 'REC-2'];
-const STATUSES = ['Pending', 'Approved'];
 
 const PRINT_FORM_COLUMNS = 'id, auto_number, project_id, driver_id, loading_location, unloading_location, loading_date, loading_weight';
 const DETAIL_MODAL_COLUMNS = 'id, auto_number, driver_name, license_plate, loading_location, unloading_location, loading_date, loading_weight, payable_cost';
@@ -110,12 +109,6 @@ const CASES: Case[] = [
   },
 
   // ---- 开票申请单 ----
-  {
-    name: 'listInvoiceRequestIdsByStatus',
-    run: (c) => queries.listInvoiceRequestIdsByStatus(c, STATUSES),
-    table: 'invoice_requests',
-    calls: [{ method: 'select', args: ['id'] }, { method: 'in', args: ['status', STATUSES] }],
-  },
   {
     name: 'updateInvoiceRequestStatusToPending',
     run: (c) => queries.updateInvoiceRequestStatusToPending(c, 'INV-001'),
@@ -259,12 +252,6 @@ describe('参数透传', () => {
     await queries.listLogisticsRecordsForDetailModal(client, RECORD_IDS);
     expect(calls[1]).toEqual({ method: 'in', args: ['id', RECORD_IDS] });
     expect(calls[1].args[1]).toBe(RECORD_IDS);
-  });
-
-  it('状态列表原样透传给 in', async () => {
-    const { client, calls } = makeMock([], null);
-    await queries.listInvoiceRequestIdsByStatus(client, STATUSES);
-    expect(calls[1].args[1]).toBe(STATUSES);
   });
 
   it('update 只写 status 一个字段，值固定为 Pending', async () => {

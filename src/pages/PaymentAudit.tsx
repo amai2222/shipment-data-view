@@ -18,9 +18,8 @@ import {
   getProjectById,
   getChainNameById,
   getDriverById,
-  listPaymentRequestIdsByStatus,
-  listPaymentRequestIdsByStatuses,
 } from '@/services/paymentInvoice/queriesPayment';
+import { collectFilteredPaymentRequestIds } from '@/services/paymentInvoice/filteredIds';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Badge } from '@/components/ui/badge';
@@ -203,35 +202,42 @@ export default function PaymentAudit() {
   // 平台选项状态
   const [platformOptions, setPlatformOptions] = useState<Array<{platform_name: string, usage_count: number}>>([]);
 
+  // 列表筛选参数（不含分页）：fetchPaymentRequests 与“选择全部 N 条记录”的批量操作共用，保证两处筛选条件一致
+  const buildListFilterArgs = useCallback((): Record<string, unknown> => {
+    // ✅ 修改：直接传递中国时区日期字符串，后端函数会处理时区转换
+    // ✅ 修改：支持多个 project_id（逗号分隔）
+    let projectIdParam: string | null = null;
+
+    // ✅ 如果只选择了项目（没有选择货主），直接使用项目ID
+    if (selectedProjectId && selectedProjectId !== 'all' && (!selectedShipperId || selectedShipperId === 'all')) {
+      projectIdParam = selectedProjectId;
+    }
+    // ✅ 如果选择了货主
+    else if (selectedShipperId && selectedShipperId !== 'all') {
+      if (selectedProjectId === 'all' && availableProjects.length > 0) {
+        // 选择"所有项目"时，传递所有可用项目的ID（逗号分隔）
+        projectIdParam = availableProjects.map(p => p.id).join(',');
+      } else if (selectedProjectId && selectedProjectId !== 'all') {
+        // 选择具体项目时，传递该项目ID
+        projectIdParam = selectedProjectId;
+      }
+    }
+
+    return {
+      p_request_id: filters.requestId || null,
+      p_waybill_number: filters.waybillNumber || null,
+      p_driver_name: filters.driverName || null,
+      p_loading_date: filters.loadingDate ? format(filters.loadingDate, 'yyyy-MM-dd') : null,
+      p_status: filters.status || null,
+      p_project_id: projectIdParam,
+    };
+  }, [filters, selectedShipperId, selectedProjectId, availableProjects]);
+
   const fetchPaymentRequests = useCallback(async () => {
     setLoading(true);
     try {
-      // ✅ 修改：直接传递中国时区日期字符串，后端函数会处理时区转换
-      // ✅ 修改：支持多个 project_id（逗号分隔）
-      let projectIdParam: string | null = null;
-      
-      // ✅ 如果只选择了项目（没有选择货主），直接使用项目ID
-      if (selectedProjectId && selectedProjectId !== 'all' && (!selectedShipperId || selectedShipperId === 'all')) {
-        projectIdParam = selectedProjectId;
-      }
-      // ✅ 如果选择了货主
-      else if (selectedShipperId && selectedShipperId !== 'all') {
-        if (selectedProjectId === 'all' && availableProjects.length > 0) {
-          // 选择"所有项目"时，传递所有可用项目的ID（逗号分隔）
-          projectIdParam = availableProjects.map(p => p.id).join(',');
-        } else if (selectedProjectId && selectedProjectId !== 'all') {
-          // 选择具体项目时，传递该项目ID
-          projectIdParam = selectedProjectId;
-        }
-      }
-      
       const { data, error } = await paymentApi.getPaymentRequestsFiltered(supabase, {
-        p_request_id: filters.requestId || null,
-        p_waybill_number: filters.waybillNumber || null,
-        p_driver_name: filters.driverName || null,
-        p_loading_date: filters.loadingDate ? format(filters.loadingDate, 'yyyy-MM-dd') : null,
-        p_status: filters.status || null,
-        p_project_id: projectIdParam,
+        ...buildListFilterArgs(),
         p_limit: pageSize,
         p_offset: (currentPage - 1) * pageSize
       });
@@ -400,7 +406,7 @@ export default function PaymentAudit() {
     } finally {
       setLoading(false);
     }
-  }, [toast, filters, currentPage, pageSize, selectedShipperId, selectedProjectId, availableProjects]);
+  }, [toast, buildListFilterArgs, currentPage, pageSize]);
 
   // ✅ 优化：避免 availableProjects 变化时重复加载
   useEffect(() => { 
@@ -1758,9 +1764,12 @@ export default function PaymentAudit() {
     try {
       let idsToRollback: string[] = [];
       if (selection.mode === 'all_filtered') {
-        const { data: allRequests, error: fetchError } = await listPaymentRequestIdsByStatus(supabase, 'Approved'); // 只取消已审批状态
+        // 只取消已审批状态；按列表当前筛选条件取全部页，不作用到筛选结果之外
+        const { ids, error: fetchError } = await collectFilteredPaymentRequestIds(supabase, buildListFilterArgs(), {
+          statuses: ['Approved'],
+        });
         if (fetchError) throw fetchError;
-        idsToRollback = allRequests.map(r => r.request_id);
+        idsToRollback = ids;
       } else {
         const selectedReqs = requests.filter(r => selection.selectedIds.has(r.id) && r.status === 'Approved');
         idsToRollback = selectedReqs.map(r => r.request_id);
@@ -1803,9 +1812,12 @@ export default function PaymentAudit() {
     try {
       let idsToDelete: string[] = [];
       if (selection.mode === 'all_filtered') {
-        const { data: allRequests, error: fetchError } = await listPaymentRequestIdsByStatuses(supabase, ['Pending', 'Approved']);
+        // 按列表当前筛选条件取全部页，不作用到筛选结果之外
+        const { ids, error: fetchError } = await collectFilteredPaymentRequestIds(supabase, buildListFilterArgs(), {
+          statuses: ['Pending', 'Approved'],
+        });
         if (fetchError) throw fetchError;
-        idsToDelete = allRequests.map(r => r.request_id);
+        idsToDelete = ids;
       } else {
         const selectedReqs = requests.filter(r => selection.selectedIds.has(r.id) && ['Pending', 'Approved'].includes(r.status));
         idsToDelete = selectedReqs.map(r => r.request_id);

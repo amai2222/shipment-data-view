@@ -148,26 +148,6 @@ describe('logistics_records / partner_chains / drivers', () => {
 });
 
 describe('payment_requests', () => {
-  it('listPaymentRequestIdsByStatus：select(request_id).eq(status, ...)', async () => {
-    const rows = [{ request_id: 'FK-001' }];
-    const { client, calls } = makeClient(rows, null);
-    const res = await queries.listPaymentRequestIdsByStatus(client, 'Approved');
-
-    expect(trace(calls)).toEqual(['from(payment_requests)', 'select(request_id)', 'eq(status, Approved)']);
-    expect(res).toEqual({ data: rows, error: null });
-  });
-
-  it('listPaymentRequestIdsByStatuses：select(request_id).in(status, [...])', async () => {
-    const statuses = ['Pending', 'Approved'];
-    const rows = [{ request_id: 'FK-001' }, { request_id: 'FK-002' }];
-    const { client, calls } = makeClient(rows, null);
-    const res = await queries.listPaymentRequestIdsByStatuses(client, statuses);
-
-    expect(trace(calls)).toEqual(['from(payment_requests)', 'select(request_id)', 'in(status, ["Pending","Approved"])']);
-    expect(calls[2].args[1]).toBe(statuses); // 同一引用，未克隆
-    expect(res).toEqual({ data: rows, error: null });
-  });
-
   it('approvePaymentRequestStatus：update({ status: Approved }).eq(id, ...)，不带 select', async () => {
     const { client, calls } = makeClient(null, null);
     const res = await queries.approvePaymentRequestStatus(client, 'row-1');

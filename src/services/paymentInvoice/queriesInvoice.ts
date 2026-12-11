@@ -39,9 +39,6 @@ export type DriverContact = Pick<TableRow<'drivers'>, 'id' | 'name' | 'license_p
 /** partner_chains: chain_name */
 export type PartnerChainName = Pick<TableRow<'partner_chains'>, 'chain_name'>;
 
-/** invoice_requests: id */
-export type InvoiceRequestId = Pick<TableRow<'invoice_requests'>, 'id'>;
-
 /** invoice_request_details: * */
 export type InvoiceRequestDetailRow = TableRow<'invoice_request_details'>;
 
@@ -126,10 +123,6 @@ export const getPartnerChainNameById = (client: DbCapableClient, chainId: string
 // ---------------------------------------------------------------------------
 // 开票申请单（invoice_requests）
 // ---------------------------------------------------------------------------
-
-/** 取指定状态的申请单 ID（"选择全部"时批量回滚 / 作废用） */
-export const listInvoiceRequestIdsByStatus = (client: DbCapableClient, statuses: string[]): Promise<QueryResult<InvoiceRequestId[]>> =>
-  runQuery<InvoiceRequestId[]>(client.from('invoice_requests').select('id').in('status', statuses));
 
 /** 把申请单状态回滚为待审批（取消审批用；不带 select，data 为 null） */
 export const updateInvoiceRequestStatusToPending = (client: DbCapableClient, requestNumber: string): Promise<QueryResult<null>> =>

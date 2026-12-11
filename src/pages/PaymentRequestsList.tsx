@@ -18,11 +18,10 @@ import {
   getProjectById,
   getChainNameById,
   getDriverById,
-  listPaymentRequestIdsByStatus,
-  listPaymentRequestIdsByStatuses,
   approvePaymentRequestStatus,
   resetPaidPaymentRequestsToPending,
 } from '@/services/paymentInvoice/queriesPayment';
+import { collectFilteredPaymentRequestIds } from '@/services/paymentInvoice/filteredIds';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Badge } from '@/components/ui/badge';
@@ -140,17 +139,22 @@ export default function PaymentRequestsList() {
   const [pageSize, setPageSize] = useState(20);
   const [totalPages, setTotalPages] = useState(0);
 
+  // 列表筛选参数（不含分页）：fetchPaymentRequests 与“选择全部 N 条记录”的批量操作共用，保证两处筛选条件一致
+  const buildListFilterArgs = useCallback((): Record<string, unknown> => ({
+    // ✅ 修改：直接传递中国时区日期字符串，后端函数会处理时区转换
+    p_request_id: filters.requestId || null,
+    p_waybill_number: filters.waybillNumber || null,
+    p_driver_name: filters.driverName || null,
+    p_loading_date: filters.loadingDate ? format(filters.loadingDate, 'yyyy-MM-dd') : null,
+    p_status: filters.status || null,
+    p_project_id: filters.projectId || null,
+  }), [filters]);
+
   const fetchPaymentRequests = useCallback(async () => {
     setLoading(true);
     try {
-      // ✅ 修改：直接传递中国时区日期字符串，后端函数会处理时区转换
       const { data, error } = await paymentApi.getPaymentRequestsFiltered(supabase, {
-        p_request_id: filters.requestId || null,
-        p_waybill_number: filters.waybillNumber || null,
-        p_driver_name: filters.driverName || null,
-        p_loading_date: filters.loadingDate ? format(filters.loadingDate, 'yyyy-MM-dd') : null,
-        p_status: filters.status || null,
-        p_project_id: filters.projectId || null,
+        ...buildListFilterArgs(),
         p_limit: pageSize,
         p_offset: (currentPage - 1) * pageSize
       });
@@ -325,7 +329,7 @@ export default function PaymentRequestsList() {
     } finally {
       setLoading(false);
     }
-  }, [toast, filters, currentPage, pageSize]);
+  }, [toast, buildListFilterArgs, currentPage, pageSize]);
 
   useEffect(() => { fetchPaymentRequests(); }, [fetchPaymentRequests]);
 
@@ -1525,9 +1529,12 @@ export default function PaymentRequestsList() {
     try {
       let idsToCancel: string[] = [];
       if (selection.mode === 'all_filtered') {
-        const { data: allRequests, error: fetchError } = await listPaymentRequestIdsByStatus(supabase, 'Paid');
+        // 按列表当前筛选条件取全部页，不作用到筛选结果之外
+        const { ids, error: fetchError } = await collectFilteredPaymentRequestIds(supabase, buildListFilterArgs(), {
+          statuses: ['Paid'],
+        });
         if (fetchError) throw fetchError;
-        idsToCancel = allRequests.map(r => r.request_id);
+        idsToCancel = ids;
       } else {
         const selectedReqs = requests.filter(r => selection.selectedIds.has(r.id) && r.status === 'Paid');
         idsToCancel = selectedReqs.map(r => r.request_id);
@@ -1564,9 +1571,12 @@ export default function PaymentRequestsList() {
     try {
       let idsToDelete: string[] = [];
       if (selection.mode === 'all_filtered') {
-        const { data: allRequests, error: fetchError } = await listPaymentRequestIdsByStatuses(supabase, ['Pending', 'Approved']);
+        // 按列表当前筛选条件取全部页，不作用到筛选结果之外
+        const { ids, error: fetchError } = await collectFilteredPaymentRequestIds(supabase, buildListFilterArgs(), {
+          statuses: ['Pending', 'Approved'],
+        });
         if (fetchError) throw fetchError;
-        idsToDelete = allRequests.map(r => r.request_id);
+        idsToDelete = ids;
       } else {
         const selectedReqs = requests.filter(r => selection.selectedIds.has(r.id) && ['Pending', 'Approved'].includes(r.status));
         idsToDelete = selectedReqs.map(r => r.request_id);

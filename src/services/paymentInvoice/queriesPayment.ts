@@ -59,9 +59,6 @@ export type ChainNameRow = Pick<Tables['partner_chains']['Row'], 'chain_name'>;
 /** drivers：id、name、license_plate、phone */
 export type DriverBasicRow = Pick<Tables['drivers']['Row'], 'id' | 'name' | 'license_plate' | 'phone'>;
 
-/** payment_requests：request_id */
-export type PaymentRequestIdRow = Pick<Tables['payment_requests']['Row'], 'request_id'>;
-
 // ---------------------------------------------------------------------------
 // projects
 // ---------------------------------------------------------------------------
@@ -117,14 +114,6 @@ export const getDriverById = (client: DbCapableClient, driverId: string): Promis
 // ---------------------------------------------------------------------------
 // payment_requests
 // ---------------------------------------------------------------------------
-
-/** 某一状态下的全部申请单编号 */
-export const listPaymentRequestIdsByStatus = (client: DbCapableClient, status: string): Promise<TableResult<PaymentRequestIdRow[]>> =>
-  runTableQuery<PaymentRequestIdRow[]>(client.from('payment_requests').select('request_id').eq('status', status));
-
-/** 若干状态下的全部申请单编号 */
-export const listPaymentRequestIdsByStatuses = (client: DbCapableClient, statuses: readonly string[]): Promise<TableResult<PaymentRequestIdRow[]>> =>
-  runTableQuery<PaymentRequestIdRow[]>(client.from('payment_requests').select('request_id').in('status', statuses));
 
 /** 把单个申请单置为已审批 */
 export const approvePaymentRequestStatus = (client: DbCapableClient, requestRowId: string): Promise<TableResult<null>> =>
