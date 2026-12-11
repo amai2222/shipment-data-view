@@ -162,7 +162,7 @@ interface SelectionState { mode: 'none' | 'all_filtered'; selectedIds: Set<strin
 export default function InvoiceAudit() {
   const [requests, setRequests] = useState<InvoiceRequest[]>([]);
   // 勾选集合跨页保留，这里记住加载过的行，批量操作按勾选 id 全量取行
-  const knownRows = useKnownRows<InvoiceRequest>();
+  const { remember: rememberRows, pick: pickKnownRows } = useKnownRows<InvoiceRequest>();
   const [loading, setLoading] = useState(true);
   const [exportingId, setExportingId] = useState<string | null>(null);
   const { toast } = useToast();
@@ -313,7 +313,7 @@ export default function InvoiceAudit() {
       
       // ✅ 优化：一次性批量更新所有状态
       setRequests(processedRequests);
-      knownRows.remember(processedRequests);
+      rememberRows(processedRequests);
       setTotalRequestsCount(totalCount);
       setTotalPages(totalPagesCount);
     } catch (error) {
@@ -345,7 +345,7 @@ export default function InvoiceAudit() {
     } finally {
       setLoading(false);
     }
-  }, [toast, buildListFilterArgs, currentPage, pageSize]);
+  }, [toast, buildListFilterArgs, currentPage, pageSize, rememberRows]);
 
   // ✅ 优化：避免 availableProjects 变化时重复加载
   useEffect(() => { 
@@ -482,10 +482,7 @@ export default function InvoiceAudit() {
         if (fetchError) throw fetchError;
         selectedRequestNumbers = ids;
       } else {
-        selectedRequestNumbers = Array.from(selection.selectedIds).map(id => {
-        const req = requests.find(r => r.id === id);
-        return req?.request_number;
-      }).filter(Boolean) as string[];
+        selectedRequestNumbers = pickKnownRows(selection.selectedIds).map(r => r.request_number);
       }
       if (selectedRequestNumbers.length === 0) {
         toast({ title: "提示", description: "没有可审批的待审核申请单" });
@@ -585,7 +582,7 @@ export default function InvoiceAudit() {
       return;
     }
 
-      const selectedRequests = knownRows.pick(selection.selectedIds);
+      const selectedRequests = pickKnownRows(selection.selectedIds);
     
     const allPending = selectedRequests.every(r => r.status === 'Pending');
     if (!allPending) {
@@ -703,7 +700,7 @@ export default function InvoiceAudit() {
         requestIds = ids;
       } else {
       const selectedIds = Array.from(selection.selectedIds);
-        const selectedReqs = knownRows.pick(selectedIds);
+        const selectedReqs = pickKnownRows(selectedIds);
       
       // 只处理已审批待开票状态的申请单
       const approvedReqs = selectedReqs.filter(r => r.status === 'Approved');
@@ -1587,7 +1584,7 @@ export default function InvoiceAudit() {
         if (fetchError) throw fetchError;
         idsToDelete = ids;
       } else {
-        const selectedReqs = knownRows.pick(selection.selectedIds);
+        const selectedReqs = pickKnownRows(selection.selectedIds);
         // 统计跳过的已开票申请单
         skippedCompleted = selectedReqs.filter(r => r.status === 'Completed').length;
         // 只作废待审核和已审批待开票状态的

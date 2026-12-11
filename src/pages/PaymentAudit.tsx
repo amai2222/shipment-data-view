@@ -117,7 +117,7 @@ interface SelectionState { mode: 'none' | 'all_filtered'; selectedIds: Set<strin
 export default function PaymentAudit() {
   const [requests, setRequests] = useState<PaymentRequest[]>([]);
   // 勾选集合跨页保留，这里记住加载过的行，批量操作按勾选 id 全量取行
-  const knownRows = useKnownRows<PaymentRequest>();
+  const { remember: rememberRows, pick: pickKnownRows } = useKnownRows<PaymentRequest>();
   const [loading, setLoading] = useState(true);
   const [exportingId, setExportingId] = useState<string | null>(null);
   const { toast } = useToast();
@@ -397,7 +397,7 @@ export default function PaymentAudit() {
       
       // ✅ 优化：批量更新所有状态，减少重新渲染次数
       setRequests(requestsWithTotals);
-      knownRows.remember(requestsWithTotals);
+      rememberRows(requestsWithTotals);
       setTotalRequestsCount(totalCount);
       setTotalPages(totalPagesCount);
     } catch (error) {
@@ -410,7 +410,7 @@ export default function PaymentAudit() {
     } finally {
       setLoading(false);
     }
-  }, [toast, buildListFilterArgs, currentPage, pageSize]);
+  }, [toast, buildListFilterArgs, currentPage, pageSize, rememberRows]);
 
   // ✅ 优化：避免 availableProjects 变化时重复加载
   useEffect(() => { 
@@ -540,7 +540,7 @@ export default function PaymentAudit() {
       return;
     }
 
-      const selectedRequests = knownRows.pick(selection.selectedIds);
+      const selectedRequests = pickKnownRows(selection.selectedIds);
     
     const allPending = selectedRequests.every(r => r.status === 'Pending');
     if (!allPending) {
@@ -648,7 +648,7 @@ export default function PaymentAudit() {
         selectedRequestIds = ids;
       } else {
         const selectedIds = Array.from(selection.selectedIds);
-        selectedRequestIds = knownRows.pick(selectedIds).map(r => r.request_id);
+        selectedRequestIds = pickKnownRows(selectedIds).map(r => r.request_id);
       }
       if (selectedRequestIds.length === 0) {
         toast({ title: "提示", description: "没有选择任何申请单。" });
@@ -738,7 +738,7 @@ export default function PaymentAudit() {
         requestIds = ids;
       } else {
       const selectedIds = Array.from(selection.selectedIds);
-        requestIds = knownRows.pick(selectedIds).map(r => r.request_id);
+        requestIds = pickKnownRows(selectedIds).map(r => r.request_id);
       }
       
       if (requestIds.length === 0) {
@@ -1824,7 +1824,7 @@ export default function PaymentAudit() {
         if (fetchError) throw fetchError;
         idsToDelete = ids;
       } else {
-        const selectedReqs = knownRows.pick(selection.selectedIds).filter(r => ['Pending', 'Approved'].includes(r.status));
+        const selectedReqs = pickKnownRows(selection.selectedIds).filter(r => ['Pending', 'Approved'].includes(r.status));
         idsToDelete = selectedReqs.map(r => r.request_id);
       }
 

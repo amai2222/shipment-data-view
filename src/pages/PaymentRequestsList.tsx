@@ -85,7 +85,7 @@ interface SelectionState { mode: 'none' | 'all_filtered'; selectedIds: Set<strin
 export default function PaymentRequestsList() {
   const [requests, setRequests] = useState<PaymentRequest[]>([]);
   // 勾选集合跨页保留，这里记住加载过的行，批量操作按勾选 id 全量取行
-  const knownRows = useKnownRows<PaymentRequest>();
+  const { remember: rememberRows, pick: pickKnownRows } = useKnownRows<PaymentRequest>();
   const [loading, setLoading] = useState(true);
   const [exportingId, setExportingId] = useState<string | null>(null);
   const { toast } = useToast();
@@ -326,14 +326,14 @@ export default function PaymentRequestsList() {
       );
       
       setRequests(requestsWithTotals);
-      knownRows.remember(requestsWithTotals);
+      rememberRows(requestsWithTotals);
     } catch (error) {
       console.error("加载付款申请列表失败:", error);
       toast({ title: "错误", description: `加载付款申请列表失败: ${error instanceof Error ? error.message : '未知错误'}`, variant: "destructive" });
     } finally {
       setLoading(false);
     }
-  }, [toast, buildListFilterArgs, currentPage, pageSize]);
+  }, [toast, buildListFilterArgs, currentPage, pageSize, rememberRows]);
 
   useEffect(() => { fetchPaymentRequests(); }, [fetchPaymentRequests]);
 
@@ -492,7 +492,7 @@ export default function PaymentRequestsList() {
         if (fetchError) throw fetchError;
         selectedRequestIds = ids;
       } else {
-        selectedRequestIds = knownRows.pick(selection.selectedIds).map(r => r.request_id);
+        selectedRequestIds = pickKnownRows(selection.selectedIds).map(r => r.request_id);
       }
       if (selectedRequestIds.length === 0) {
         toast({ title: "提示", description: "没有选择任何申请单。" });
@@ -1557,7 +1557,7 @@ export default function PaymentRequestsList() {
         if (fetchError) throw fetchError;
         idsToCancel = ids;
       } else {
-        const selectedReqs = knownRows.pick(selection.selectedIds).filter(r => r.status === 'Paid');
+        const selectedReqs = pickKnownRows(selection.selectedIds).filter(r => r.status === 'Paid');
         idsToCancel = selectedReqs.map(r => r.request_id);
       }
 
@@ -1599,7 +1599,7 @@ export default function PaymentRequestsList() {
         if (fetchError) throw fetchError;
         idsToDelete = ids;
       } else {
-        const selectedReqs = knownRows.pick(selection.selectedIds).filter(r => ['Pending', 'Approved'].includes(r.status));
+        const selectedReqs = pickKnownRows(selection.selectedIds).filter(r => ['Pending', 'Approved'].includes(r.status));
         idsToDelete = selectedReqs.map(r => r.request_id);
       }
 

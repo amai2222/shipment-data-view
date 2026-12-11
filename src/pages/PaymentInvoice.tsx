@@ -159,7 +159,7 @@ const toNullIfEmpty = (value: string | null | undefined): string | null => {
 export default function InvoiceAudit() {
   const [requests, setRequests] = useState<InvoiceRequest[]>([]);
   // 勾选集合跨页保留，这里记住加载过的行，批量操作按勾选 id 全量取行
-  const knownRows = useKnownRows<InvoiceRequest>();
+  const { remember: rememberRows, pick: pickKnownRows } = useKnownRows<InvoiceRequest>();
   const [loading, setLoading] = useState(true);
   const [exportingId, setExportingId] = useState<string | null>(null);
   const { toast } = useToast();
@@ -348,7 +348,7 @@ export default function InvoiceAudit() {
         overdue_days: item.overdue_days,  // 逾期天数
         reconciliation_status: item.reconciliation_status,  // 对账状态
       })));
-      knownRows.remember(requestsData.map(item => ({
+      rememberRows(requestsData.map(item => ({
         id: item.id,
         created_at: item.created_at,
         request_number: item.request_number,
@@ -395,7 +395,7 @@ export default function InvoiceAudit() {
     } finally {
       setLoading(false);
     }
-  }, [toast, buildListFilterArgs, currentPage, pageSize]);
+  }, [toast, buildListFilterArgs, currentPage, pageSize, rememberRows]);
 
   // ✅ 优化：避免 availableProjects 变化时重复加载
   useEffect(() => { 
@@ -533,10 +533,7 @@ export default function InvoiceAudit() {
         if (fetchError) throw fetchError;
         selectedRequestNumbers = ids;
       } else {
-        selectedRequestNumbers = Array.from(selection.selectedIds).map(id => {
-        const req = requests.find(r => r.id === id);
-        return req?.request_number;
-      }).filter(Boolean) as string[];
+        selectedRequestNumbers = pickKnownRows(selection.selectedIds).map(r => r.request_number);
       }
       if (selectedRequestNumbers.length === 0) {
         toast({ title: "提示", description: "没有可审批的待审核申请单" });
@@ -608,7 +605,7 @@ export default function InvoiceAudit() {
         requestIds = ids;
       } else {
       const selectedIds = Array.from(selection.selectedIds);
-        const selectedReqs = knownRows.pick(selectedIds);
+        const selectedReqs = pickKnownRows(selectedIds);
       
       // 只处理已审批待开票状态的申请单
       const approvedReqs = selectedReqs.filter(r => r.status === 'Approved');
@@ -1702,7 +1699,7 @@ export default function InvoiceAudit() {
         if (fetchError) throw fetchError;
         idsToDelete = ids;
       } else {
-        const selectedReqs = knownRows.pick(selection.selectedIds);
+        const selectedReqs = pickKnownRows(selection.selectedIds);
         // 统计跳过的已开票申请单
         skippedCompleted = selectedReqs.filter(r => r.status === 'Completed').length;
         // 只作废待审核和已审批待开票状态的
