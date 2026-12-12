@@ -2042,7 +2042,7 @@ export default function InvoiceRequestManagement() {
                             ...(hasButtonAccess('finance.approve_invoice') ? [{
                               label: '编辑',
                               icon: <Edit className="mr-2 h-4 w-4" />,
-                              variant: 'outline',
+                              variant: 'outline' as const,
                               className: 'border-orange-300 text-orange-700 hover:bg-orange-50 transition-all duration-200',
                               onClick: () => handleEditStatus(request)
                             }] : []),
