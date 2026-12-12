@@ -108,13 +108,6 @@ const CASES: Case[] = [
     calls: [{ method: 'select', args: ['chain_name'] }, { method: 'eq', args: ['id', 'CHAIN-1'] }, { method: 'single', args: [] }],
   },
 
-  // ---- 开票申请单 ----
-  {
-    name: 'updateInvoiceRequestStatusToPending',
-    run: (c) => queries.updateInvoiceRequestStatusToPending(c, 'INV-001'),
-    table: 'invoice_requests',
-    calls: [{ method: 'update', args: [{ status: 'Pending' }] }, { method: 'eq', args: ['request_number', 'INV-001'] }],
-  },
   {
     name: 'listInvoiceRequestDetails',
     run: (c) => queries.listInvoiceRequestDetails(c, 'REQ-1'),
@@ -213,12 +206,6 @@ describe('返回值：data / error 原样返回', () => {
     expect(res.data).toBe(row);
   });
 
-  it('update 不带 select：data 为 null', async () => {
-    const { client } = makeMock(null, null);
-    const res = await queries.updateInvoiceRequestStatusToPending(client, 'INV-001');
-    expect(res).toEqual({ data: null, error: null });
-  });
-
   it('数据库返回 error 时对象原样返回（同一引用），data 为 null', async () => {
     const dbError = { message: 'permission denied', code: '42501' };
     const { client } = makeMock(null, dbError);
@@ -254,15 +241,6 @@ describe('参数透传', () => {
     expect(calls[1].args[1]).toBe(RECORD_IDS);
   });
 
-  it('update 只写 status 一个字段，值固定为 Pending', async () => {
-    const { client, calls } = makeMock(null, null);
-    await queries.updateInvoiceRequestStatusToPending(client, 'INV-001');
-    expect(calls[0].method).toBe('update');
-    expect(calls[0].args[0]).toEqual({ status: 'Pending' });
-    expect(Object.keys(calls[0].args[0] as object)).toEqual(['status']);
-    // 原页面没有 .select()，封装后也不能带
-    expect(calls.some((x) => x.method === 'select' || x.method === 'single')).toBe(false);
-  });
 });
 
 describe('页面不再直接查表', () => {

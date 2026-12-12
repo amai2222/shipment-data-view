@@ -156,7 +156,6 @@ const MobileShipperDashboard = lazy(() => import("./pages/mobile/MobileShipperDa
 const MobileShipperHome = lazy(() => import("./pages/mobile/shipper/MobileShipperHome"));
 const MobileShipperPendingPayments = lazy(() => import("./pages/mobile/shipper/MobileShipperPendingPayments"));
 const MobileShipperRecharge = lazy(() => import("./pages/mobile/shipper/MobileShipperRecharge"));
-const MobileShipperSubmitReceipt = lazy(() => import("./pages/mobile/shipper/MobileShipperSubmitReceipt"));
 const MobileShipperWaybills = lazy(() => import("./pages/mobile/shipper/MobileShipperWaybills"));
 const MobileShipperTransactions = lazy(() => import("./pages/mobile/shipper/MobileShipperTransactions"));
 const MobileProjectDashboard = lazy(() => import("./pages/mobile/MobileProjectDashboard"));
@@ -702,9 +701,6 @@ const App = () => (
             } />
             <Route path="/m/shipper/recharge" element={
               <MobileShipperRecharge />
-            } />
-            <Route path="/m/shipper/submit-receipt" element={
-              <MobileShipperSubmitReceipt />
             } />
             <Route path="/m/shipper/waybills" element={
               <MobileShipperWaybills />

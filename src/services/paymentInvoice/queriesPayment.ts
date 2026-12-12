@@ -110,24 +110,3 @@ export const getChainNameById = (client: DbCapableClient, chainId: string): Prom
 /** 按 id 取司机基础信息 */
 export const getDriverById = (client: DbCapableClient, driverId: string): Promise<TableResult<DriverBasicRow>> =>
   runTableQuery<DriverBasicRow>(client.from('drivers').select('id, name, license_plate, phone').eq('id', driverId).single());
-
-// ---------------------------------------------------------------------------
-// payment_requests
-// ---------------------------------------------------------------------------
-
-/** 把单个申请单置为已审批 */
-export const approvePaymentRequestStatus = (client: DbCapableClient, requestRowId: string): Promise<TableResult<null>> =>
-  runTableQuery<null>(client.from('payment_requests').update({ status: 'Approved' }).eq('id', requestRowId));
-
-/** 把给定编号的已付款申请单回退为待审批 */
-export const resetPaidPaymentRequestsToPending = (
-  client: DbCapableClient,
-  requestIds: readonly string[],
-): Promise<TableResult<null>> =>
-  runTableQuery<null>(
-    client
-      .from('payment_requests')
-      .update({ status: 'Pending', updated_at: new Date().toISOString() })
-      .in('request_id', requestIds)
-      .eq('status', 'Paid'),
-  );

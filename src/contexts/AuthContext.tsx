@@ -364,7 +364,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       let loginError: string | undefined;
 
       if (!usernameOrEmail.includes('@')) {
-        // 用户名登录：先在本地 profiles 里把用户名换成邮箱，再走邮箱密码登录。
+        // 用户名登录：通过专用的查询函数把用户名换成邮箱，再走邮箱密码登录。
+        // 业务表已不对匿名开放，这里只调用 get_login_email_by_username（只返回邮箱和启用状态）。
         // 原先直接调用线上 username-login 拿到的令牌由线上签发，
         // 当前后端的登录服务是本地的，校验不过这个令牌（提示"登录失败，请重试"）。
         // 这里用 fetch 而不是 supabase.from()：未登录时 supabase-js 会带上线上签名的 anon 令牌，
@@ -375,13 +376,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         let profileLookupFailed = false;
         try {
           const resp = await fetch(
-            `${supabaseUrl}/rest/v1/profiles?select=email,is_active&username=eq.${encodeURIComponent(usernameOrEmail)}`,
-            { headers: { apikey: anonKey, Accept: 'application/vnd.pgrst.object+json' } }
+            `${supabaseUrl}/rest/v1/rpc/get_login_email_by_username`,
+            {
+              method: 'POST',
+              headers: { apikey: anonKey, 'Content-Type': 'application/json' },
+              body: JSON.stringify({ p_username: usernameOrEmail.trim() }),
+            }
           );
           if (resp.ok) {
-            localProfile = (await resp.json()) as typeof localProfile;
-          } else if (resp.status !== 406) {
-            // 406 = 没有这个用户名（或多行），属于正常查不到；其它状态码才是查询本身失败
+            // 查不到用户名时函数返回空数组，属于正常情况
+            const rows = (await resp.json()) as Array<{ email?: string | null; is_active?: boolean | null }>;
+            localProfile = Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
+          } else {
             profileLookupFailed = true;
           }
         } catch {

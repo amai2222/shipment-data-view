@@ -12,9 +12,12 @@ import { Badge } from "@/components/ui/badge";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "@/hooks/use-toast";
 import { format } from "date-fns";
+import { parseAmountToCents } from "@/services/paymentInvoice/money";
 
 interface PaymentInvoiceRecord {
   id: string;
+  /** 运单 id（完整 uuid），保存付款 / 开票记录时使用；id 只是列表行的key */
+  logistics_record_id: string;
   auto_number: string;
   project_name: string;
   partner_id: string;
@@ -63,6 +66,36 @@ interface PaymentRequest {
   created_by: string | null;
   user_id: string;
   created_at: string;
+}
+
+/** 接口返回的运单付款状态 → 页面显示文案 */
+const PAYMENT_STATUS_LABELS: Record<string, string> = {
+  Unpaid: '待付款',
+  Pending: '待付款',
+  Processing: '付款审核中',
+  Approved: '已审批待付款',
+  Paid: '已付款',
+};
+
+/** logistics_records.invoice_status → 页面显示文案 */
+const INVOICE_STATUS_LABELS: Record<string, string> = {
+  Uninvoiced: '待开票',
+  Pending: '待开票',
+  Processing: '开票中',
+  Approved: '已审批待开票',
+  Invoiced: '已开票',
+};
+
+/** 把付款 / 开票记录按"运单 id-合作方 id"汇总成金额（分） */
+function sumCentsByRecordPartner(
+  rows: ReadonlyArray<{ logistics_record_id: string; partner_id: string | null; amount: number | null }>,
+): Map<string, number> {
+  const map = new Map<string, number>();
+  for (const row of rows) {
+    const key = `${row.logistics_record_id}-${row.partner_id}`;
+    map.set(key, (map.get(key) || 0) + (parseAmountToCents(row.amount) ?? 0));
+  }
+  return map;
 }
 
 export default function PaymentInvoiceDetail() {
@@ -167,6 +200,7 @@ export default function PaymentInvoiceDetail() {
           loading_location?: string;
           unloading_location?: string;
           loading_weight?: number;
+          payment_status?: string;
           partner_costs?: Array<{
             partner_id: string;
             partner_name?: string;
@@ -180,10 +214,54 @@ export default function PaymentInvoiceDetail() {
       const responseData = recordsData as PaymentRequestResponse;
       const allRecords: PaymentInvoiceRecord[] = [];
       
-      (responseData?.records || []).forEach((rec) => {
+      const rawRecords = responseData?.records || [];
+      const recordIds = rawRecords.map((rec) => rec.id);
+
+      // 付款 / 开票金额和开票状态不随 records 返回：按运单 id 另查付款记录、开票记录和运单开票状态后汇总
+      let paidCentsMap = new Map<string, number>();
+      let invoicedCentsMap = new Map<string, number>();
+      let invoiceStatusByRecord = new Map<string, string>();
+      if (recordIds.length > 0) {
+        const [paymentResult, invoiceResult, statusResult] = await Promise.all([
+          supabase
+            .from('payment_records')
+            .select('logistics_record_id, partner_id, payment_amount')
+            .in('logistics_record_id', recordIds),
+          supabase
+            .from('invoice_records')
+            .select('logistics_record_id, partner_id, invoice_amount')
+            .in('logistics_record_id', recordIds),
+          supabase
+            .from('logistics_records')
+            .select('id, invoice_status')
+            .in('id', recordIds),
+        ]);
+        // 补查失败不中断页面：主数据来自上面的接口，金额按 0 / 状态按接口返回值显示
+        if (paymentResult.error || invoiceResult.error || statusResult.error) {
+          console.warn('补查付款 / 开票记录失败:', paymentResult.error || invoiceResult.error || statusResult.error);
+        }
+        paidCentsMap = sumCentsByRecordPartner((paymentResult.data || []).map((row) => ({ ...row, amount: row.payment_amount })));
+        invoicedCentsMap = sumCentsByRecordPartner((invoiceResult.data || []).map((row) => ({ ...row, amount: row.invoice_amount })));
+        invoiceStatusByRecord = new Map((statusResult.data || []).map((row) => [row.id, row.invoice_status]));
+      }
+
+      rawRecords.forEach((rec) => {
         (rec.partner_costs || []).forEach((partnerCost) => {
+          const key = `${rec.id}-${partnerCost.partner_id}`;
+          const payableCents = parseAmountToCents(partnerCost.payable_amount) ?? 0;
+          // 付款、开票走付款 / 开票申请单流程时不会生成 payment_records / invoice_records，
+          // 运单已是"已付款 / 已开票"的，按全额计入
+          const paidCents = Math.min(paidCentsMap.get(key) || (rec.payment_status === 'Paid' ? payableCents : 0), payableCents);
+          const invoicedCents = Math.min(
+            invoicedCentsMap.get(key) || (invoiceStatusByRecord.get(rec.id) === 'Invoiced' ? payableCents : 0),
+            payableCents,
+          );
+          const paidAmount = paidCents / 100;
+          const invoicedAmount = invoicedCents / 100;
+
           allRecords.push({
-            id: `${rec.id}-${partnerCost.partner_id}`,
+            id: key,
+            logistics_record_id: rec.id,
             auto_number: rec.auto_number,
             project_name: rec.project_name || '',
             partner_id: partnerCost.partner_id,
@@ -193,12 +271,22 @@ export default function PaymentInvoiceDetail() {
             route: `${rec.loading_location} → ${rec.unloading_location}`,
             loading_weight: rec.loading_weight || 0,
             partner_payable: partnerCost.payable_amount || 0,
-            paid_amount: 0,
-            invoiced_amount: 0,
-            pending_payment: partnerCost.payable_amount || 0,
-            pending_invoice: partnerCost.payable_amount || 0,
-            payment_status: '待付款',
-            invoice_status: '待开票',
+            paid_amount: paidAmount,
+            invoiced_amount: invoicedAmount,
+            pending_payment: (payableCents - paidCents) / 100,
+            pending_invoice: (payableCents - invoicedCents) / 100,
+            payment_status:
+              payableCents > 0 && paidCents >= payableCents
+                ? '已付款'
+                : paidCents > 0
+                  ? '部分付款'
+                  : PAYMENT_STATUS_LABELS[rec.payment_status || ''] || rec.payment_status || '待付款',
+            invoice_status:
+              payableCents > 0 && invoicedCents >= payableCents
+                ? '已开票'
+                : invoicedCents > 0
+                  ? '部分开票'
+                  : INVOICE_STATUS_LABELS[invoiceStatusByRecord.get(rec.id) || ''] || '待开票',
             level: partnerCost.level || 1
           });
         });
@@ -322,7 +410,7 @@ export default function PaymentInvoiceDetail() {
       const { data: userData } = await supabase.auth.getUser();
       const userId = userData.user?.id;
 
-      const recordId = selectedRecord.id.split('-')[0]; // Get the original logistics_record_id
+      const recordId = selectedRecord.logistics_record_id;
 
       interface PaymentRecordInsert {
         logistics_record_id: string;
@@ -385,7 +473,7 @@ export default function PaymentInvoiceDetail() {
       const { data: userData } = await supabase.auth.getUser();
       const userId = userData.user?.id;
 
-      const recordId = selectedRecord.id.split('-')[0]; // Get the original logistics_record_id
+      const recordId = selectedRecord.logistics_record_id;
 
       interface InvoiceRecordInsert {
         logistics_record_id: string;
@@ -462,7 +550,7 @@ export default function PaymentInvoiceDetail() {
       }
 
       const paymentRecords: PaymentRecordInsert[] = selectedPartnerForBatch.records.map(record => ({
-        logistics_record_id: record.id.split('-')[0],
+        logistics_record_id: record.logistics_record_id,
         partner_id: paymentForm.partner_id,
         payment_amount: amountPerRecord,
         payment_date: paymentForm.date,
@@ -528,7 +616,7 @@ export default function PaymentInvoiceDetail() {
       }
 
       const invoiceRecords: InvoiceRecordInsert[] = selectedPartnerForBatch.records.map(record => ({
-        logistics_record_id: record.id.split('-')[0],
+        logistics_record_id: record.logistics_record_id,
         partner_id: invoiceForm.partner_id,
         invoice_amount: amountPerRecord,
         invoice_number: invoiceForm.invoice_number,

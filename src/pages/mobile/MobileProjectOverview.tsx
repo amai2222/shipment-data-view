@@ -27,7 +27,6 @@ import {
   User,
   Building2,
   ChevronRight,
-  Plus,
   BarChart3,
   PieChart,
   Target,
@@ -186,7 +185,7 @@ export default function MobileProjectOverview() {
       if (recordsError) throw recordsError;
 
       // 第三步：在内存中聚合数据
-      const statsMap = new Map<string, any>();
+      const statsMap = new Map<string, { totalRecords: number; totalWeight: number; totalAmount: number; activeDrivers: number; todayRecords: number; todayWeight: number; weeklyTrend: number }>();
       
       projectIds.forEach(projectId => {
         const projectRecords = (allRecords || []).filter(r => r.project_id === projectId);
@@ -239,7 +238,7 @@ export default function MobileProjectOverview() {
   const filteredAndSortedProjects = useMemo(() => {
     if (!projects) return [];
     
-    let filtered = projects.filter(project => {
+    const filtered = projects.filter(project => {
       const matchesSearch = project.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
                           project.manager.toLowerCase().includes(searchQuery.toLowerCase());
       const matchesStatus = statusFilter === 'all' || project.project_status === statusFilter;
@@ -312,14 +311,6 @@ export default function MobileProjectOverview() {
                   >
                     <Activity className="h-4 w-4" />
                   </Button>
-                  <Button 
-                    size="sm" 
-                    onClick={() => navigate('/m/projects/new')}
-                    className="bg-gradient-to-r from-blue-500 to-purple-600 hover:from-blue-600 hover:to-purple-700 rounded-full shadow-lg"
-                  >
-                    <Plus className="h-4 w-4 mr-1" />
-                    新建
-                  </Button>
                 </div>
               </div>
             </div>
@@ -357,7 +348,7 @@ export default function MobileProjectOverview() {
               </div>
               
               <div className="flex-1">
-                <Select value={sortBy} onValueChange={(value: any) => setSortBy(value)}>
+                <Select value={sortBy} onValueChange={(value) => setSortBy(value as typeof sortBy)}>
                   <SelectTrigger className="bg-white/90 backdrop-blur-sm border-gray-200 rounded-xl">
                     <div className="flex items-center gap-2">
                       <BarChart3 className="h-4 w-4 text-muted-foreground" />
@@ -585,7 +576,7 @@ export default function MobileProjectOverview() {
               <p className="text-sm text-muted-foreground">
                 共 {filteredAndSortedProjects.length} 个项目
               </p>
-              <Select value={sortBy} onValueChange={(value: any) => setSortBy(value)}>
+              <Select value={sortBy} onValueChange={(value) => setSortBy(value as typeof sortBy)}>
                 <SelectTrigger className="w-32 h-8 text-xs">
                   <SelectValue />
                 </SelectTrigger>
@@ -693,13 +684,6 @@ export default function MobileProjectOverview() {
                   <p className="text-muted-foreground mb-4">
                     {searchQuery || statusFilter !== 'all' ? '没有找到匹配的项目' : '还没有创建任何项目'}
                   </p>
-                  <Button 
-                    onClick={() => navigate('/m/projects/new')}
-                    className="bg-gradient-to-r from-blue-500 to-purple-600 hover:from-blue-600 hover:to-purple-700"
-                  >
-                    <Plus className="h-4 w-4 mr-2" />
-                    创建第一个项目
-                  </Button>
                 </CardContent>
               </Card>
             )}

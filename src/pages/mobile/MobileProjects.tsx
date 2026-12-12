@@ -5,7 +5,6 @@ import { Badge } from '@/components/ui/badge';
 import { MobileCard, MobileInfoRow } from '@/components/mobile/MobileCard';
 import { MobileSearchBar } from '@/components/mobile/MobileSearchBar';
 import { 
-  Plus, 
   Building2, 
   Calendar,
   User,
@@ -265,12 +264,6 @@ export default function MobileProjects() {
       {/* 页面标题 */}
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold">项目管理</h1>
-        {hasButtonAccess('data.create') && (
-          <Button onClick={() => navigate('/m/projects/new')} size="sm">
-            <Plus className="h-4 w-4 mr-2" />
-            新增
-          </Button>
-        )}
       </div>
 
       {/* 搜索和过滤 */}
@@ -298,12 +291,6 @@ export default function MobileProjects() {
               <Building2 className="h-12 w-12 mx-auto text-muted-foreground mb-4" />
               <h3 className="text-lg font-semibold mb-2">暂无项目</h3>
               <p className="text-muted-foreground mb-4">还没有创建任何项目</p>
-              {hasButtonAccess('data.create') && (
-                <Button onClick={() => navigate('/m/projects/new')}>
-                  <Plus className="h-4 w-4 mr-2" />
-                  创建第一个项目
-                </Button>
-              )}
             </CardContent>
           </Card>
         ) : (
@@ -324,7 +311,6 @@ export default function MobileProjects() {
                   className: getStatusColor(project.project_status)
                 }}
                 onView={() => navigate(`/m/projects/detail/${project.id}`)}
-                onEdit={hasButtonAccess('data.edit') ? () => navigate(`/m/projects/edit/${project.id}`) : undefined}
                 onDelete={hasButtonAccess('data.delete') ? () => handleDelete(project.id) : undefined}
               >
                 <div className="space-y-3">

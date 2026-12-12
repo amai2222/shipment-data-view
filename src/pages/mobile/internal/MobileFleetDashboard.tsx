@@ -113,7 +113,11 @@ export default function MobileFleetDashboard() {
       const managedDriverNames = (managedDrivers || []).map(d => d.name);
 
       // ✅ 2. 通过司机获取车辆统计
-      let vehicleData: any[] = [];
+      interface ManagedVehicle {
+        id: string;
+        vehicle_status: string | null;
+      }
+      let vehicleData: ManagedVehicle[] = [];
       if (managedDriverIds.length > 0) {
         const { data: vData, error: vError } = await supabase
           .from('internal_driver_vehicle_relations')
@@ -122,7 +126,7 @@ export default function MobileFleetDashboard() {
           .is('valid_until', null);  // 只查询当前有效的分配
         
         if (!vError) {
-          vehicleData = (vData || []).map((r: any) => r.vehicle).filter((v: any) => v);
+          vehicleData = (vData || []).map((r) => r.vehicle).filter((v): v is ManagedVehicle => v !== null && v !== undefined);
         }
       }
 
@@ -161,7 +165,7 @@ export default function MobileFleetDashboard() {
       expireDate.setDate(expireDate.getDate() + 30);
       const expireDateStr = expireDate.toISOString().split('T')[0];
       
-      const vehicleIds = vehicleData.map((v: any) => v.id);
+      const vehicleIds = vehicleData.map((v) => v.id);
       let expireCertCount = 0;
       if (vehicleIds.length > 0) {
         const { count } = await supabase
@@ -188,8 +192,8 @@ export default function MobileFleetDashboard() {
       // 更新统计数据
       setStats({
         totalVehicles: vehicleData.length,
-        activeVehicles: vehicleData.filter((v: any) => v.vehicle_status === 'active').length,
-        maintenanceVehicles: vehicleData.filter((v: any) => v.vehicle_status === 'maintenance').length,
+        activeVehicles: vehicleData.filter((v) => v.vehicle_status === 'active').length,
+        maintenanceVehicles: vehicleData.filter((v) => v.vehicle_status === 'maintenance').length,
         totalDrivers: managedDrivers?.length || 0,
         activeDrivers: managedDrivers?.filter(d => d.user_id).length || 0,
         pendingDispatches: dispatchCount || 0,
@@ -223,8 +227,8 @@ export default function MobileFleetDashboard() {
       if (error) throw error;
       
       // 过滤出当前车队长管理的司机
-      const myDrivers = (data || []).filter((item: any) => 
-        item.fleet_manager_id === userId
+      const myDrivers = (data || []).filter(
+        (item: DriverBalance & { fleet_manager_id?: string | null }) => item.fleet_manager_id === userId
       );
       
       // 计算总余额
@@ -234,7 +238,7 @@ export default function MobileFleetDashboard() {
       
       setDriverBalances(myDrivers);
       setTotalBalance(total);
-    } catch (error: any) {
+    } catch (error) {
       console.error('加载司机余额失败:', error);
       // 不显示错误提示，避免干扰用户体验
     } finally {
@@ -403,7 +407,7 @@ export default function MobileFleetDashboard() {
         </div>
 
         {/* 待办事项（货拉拉风格） */}
-        {(stats.pendingExpenses > 0 || stats.pendingVehicleChanges > 0 || stats.expiringCertificates > 0) && (
+        {(stats.pendingExpenses > 0) && (
           <Card className="mx-4 border-orange-200 bg-gradient-to-br from-orange-50 to-amber-50 shadow-sm rounded-xl">
             <CardHeader className="pb-3">
               <CardTitle className="text-base flex items-center gap-2 text-orange-800">
@@ -433,47 +437,7 @@ export default function MobileFleetDashboard() {
                 </Button>
               )}
 
-              {stats.pendingVehicleChanges > 0 && (
-                <Button
-                  variant="ghost"
-                  className="w-full justify-between h-auto py-3 hover:bg-orange-100 rounded-lg"
-                  onClick={() => navigate('/m/internal/vehicle-change-review')}
-                >
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-full bg-blue-100 flex items-center justify-center">
-                      <Truck className="h-5 w-5 text-blue-600" />
-                    </div>
-                    <div className="text-left">
-                      <div className="font-medium text-sm">换车申请待审批</div>
-                      <div className="text-xs text-muted-foreground">司机换车申请</div>
-                    </div>
-                  </div>
-                  <Badge className="bg-blue-500 text-white text-sm px-2.5 py-0.5">
-                    {stats.pendingVehicleChanges}
-                  </Badge>
-                </Button>
-              )}
 
-              {stats.expiringCertificates > 0 && (
-                <Button
-                  variant="ghost"
-                  className="w-full justify-between h-auto py-3 hover:bg-orange-100 rounded-lg"
-                  onClick={() => navigate('/m/internal/certificate-alerts')}
-                >
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-full bg-yellow-100 flex items-center justify-center">
-                      <AlertTriangle className="h-5 w-5 text-yellow-600" />
-                    </div>
-                    <div className="text-left">
-                      <div className="font-medium text-sm">证件即将到期</div>
-                      <div className="text-xs text-muted-foreground">需要更新的证件</div>
-                    </div>
-                  </div>
-                  <Badge className="bg-yellow-500 text-white text-sm px-2.5 py-0.5">
-                    {stats.expiringCertificates}
-                  </Badge>
-                </Button>
-              )}
             </CardContent>
           </Card>
         )}

@@ -277,6 +277,28 @@ const StaleDataPrompt = () => (
   </div> 
 );
 
+/**
+ * get_invoice_request_data_1120 的 records 不返回 billing_type_id（只有 id / 重量 / 金额 / 状态等字段），
+ * 这里按运单 id 另查 logistics_records 把 billing_type_id 补上，供"按计费类型统计数量"和数量单位显示使用。
+ * 补查失败时原样返回，billing_type_id 保持为空（不计入任何数量合计）。
+ */
+const attachBillingTypeIds = async (data: InvoiceRequestResponse | null): Promise<InvoiceRequestResponse | null> => {
+  const records = data?.records;
+  if (!data || !Array.isArray(records)) return data;
+  const recordIds = records.map((record) => record.id).filter(Boolean);
+  if (recordIds.length === 0) return data;
+  const { data: billingRows, error } = await supabase
+    .from('logistics_records')
+    .select('id, billing_type_id')
+    .in('id', recordIds);
+  if (error || !billingRows) return data;
+  const billingTypeById = new Map(billingRows.map((row) => [row.id, row.billing_type_id]));
+  return {
+    ...data,
+    records: records.map((record) => ({ ...record, billing_type_id: billingTypeById.get(record.id) ?? null })),
+  };
+};
+
 export default function InvoiceRequest() {
   const { hasButtonAccess } = useUnifiedPermissions();
   
@@ -432,7 +454,8 @@ export default function InvoiceRequest() {
         p_driver_receivable: toNullIfEmpty(activeFilters.driverReceivable),
       });
       if (error) throw error;
-      setReportData(data);
+      // records 不带 billing_type_id，补上后再渲染（见 attachBillingTypeIds）
+      setReportData(await attachBillingTypeIds(data as InvoiceRequestResponse));
       const totalCount = (data as InvoiceRequestResponse)?.count || 0;
       setPagination(prev => ({ 
         ...prev, 

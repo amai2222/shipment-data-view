@@ -23,6 +23,7 @@ import { ContractDashboard } from '@/components/contracts/ContractDashboard';
 import { ContractWorkflow } from '@/components/contracts/ContractWorkflow';
 import { ContractReports } from '@/components/contracts/ContractReports';
 import { relaxedSupabase as supabase } from '@/lib/supabase-helpers';
+import { escapeOrValue } from '@/lib/postgrestFilter';
 import { useToast } from '@/hooks/use-toast';
 import { useFilterState } from '@/hooks/useFilterState';
 import { Upload, Search, FileText, Filter, Plus, Download, Trash2, Settings, Tag, Hash, Shield, Archive, Bell, FileSearch, UserCheck } from 'lucide-react';
@@ -248,13 +249,15 @@ export default function ContractManagement() {
 
       // 关键词搜索
       if (filters.keyword) {
+        // 用户输入拼进 .or() 过滤串前先剔除保留字符（引号、反斜杠、逗号、圆括号）
+        const orKeyword = escapeOrValue(filters.keyword);
         query = query.or(`
-          contract_number.ilike.%${filters.keyword}%,
-          counterparty_company.ilike.%${filters.keyword}%,
-          our_company.ilike.%${filters.keyword}%,
-          responsible_person.ilike.%${filters.keyword}%,
-          department.ilike.%${filters.keyword}%,
-          remarks.ilike.%${filters.keyword}%
+          contract_number.ilike.%${orKeyword}%,
+          counterparty_company.ilike.%${orKeyword}%,
+          our_company.ilike.%${orKeyword}%,
+          responsible_person.ilike.%${orKeyword}%,
+          department.ilike.%${orKeyword}%,
+          remarks.ilike.%${orKeyword}%
         `);
       }
 

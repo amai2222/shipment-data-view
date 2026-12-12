@@ -36,6 +36,7 @@ import { CalendarIcon, X } from 'lucide-react';
 import { zhCN } from 'date-fns/locale';
 import { cn } from '@/lib/utils';
 import { useUnifiedPermissions } from '@/hooks/useUnifiedPermissions';
+import * as paymentApi from '@/services/paymentInvoiceApi';
 
 // 简单的图标占位符组件
 const Search = ({ className }: { className?: string }) => <span className={className}>🔍</span>;
@@ -271,36 +272,6 @@ export default function MobilePaymentRequestsList() {
     setCurrentPage(1); // 重置到第一页
   };
 
-  const handleRollbackApproval = async (requestId: string) => {
-    // 权限检查
-    if (!hasButtonAccess('finance.rollback_payment_approval')) {
-      toast({ 
-        title: '权限不足', 
-        description: '您没有回滚付款审批的权限。请联系管理员在权限管理中分配 "finance.rollback_payment_approval" 权限。', 
-        variant: 'destructive' 
-      });
-      return;
-    }
-
-    try {
-      setExportingId(requestId);
-      const { data, error } = await supabase.rpc('rollback_payment_request_approval_1126', {
-        p_request_id: requestId
-      });
-
-      if (error) throw error;
-
-      toast({ title: "审批回滚成功", description: "申请单已回滚为待审批状态" });
-      fetchPaymentRequests();
-    } catch (error) {
-      console.error('审批回滚失败:', error);
-      const errorMessage = error instanceof Error ? error.message : String(error);
-      toast({ title: "审批回滚失败", description: errorMessage, variant: "destructive" });
-    } finally {
-      setExportingId(null);
-    }
-  };
-
   const getStatusBadge = (status: PaymentRequest['status']) => {
     switch (status) {
       case 'Pending': 
@@ -310,419 +281,6 @@ export default function MobilePaymentRequestsList() {
       case 'Paid': 
         return <Badge className="bg-gradient-to-r from-green-500 to-emerald-600 text-white border-0 shadow-md px-3 py-1 text-sm font-medium">🎉 已支付</Badge>;
       default: return <Badge>{status}</Badge>;
-    }
-  };
-
-  const handleExport = async (req: PaymentRequest) => {
-    try {
-      setExportingId(req.id);
-      const { data, error } = await supabase.functions.invoke('export-excel', { 
-        body: { requestId: req.request_id } 
-      });
-      
-      if (error) {
-        let errorMessage = error.message;
-        try { 
-          const errorBody = JSON.parse(error.context?.responseText || '{}'); 
-          if (errorBody.error) { 
-            errorMessage = errorBody.error; 
-          } 
-        } catch {
-          // 忽略JSON解析错误
-        }
-        throw new Error(errorMessage);
-      }
-      
-      const { signedUrl } = data;
-      if (!signedUrl) { 
-        throw new Error('云函数未返回有效的下载链接。'); 
-      }
-      
-      const a = document.createElement('a');
-      a.style.display = 'none';
-      a.href = signedUrl;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      
-      toast({ 
-        title: '文件已开始下载', 
-        description: `申请单 ${req.request_id} 的Excel已开始下载。` 
-      });
-    } catch (error) {
-      console.error('导出失败:', error);
-      toast({ 
-        title: '导出失败', 
-        description: error instanceof Error ? error.message : String(error), 
-        variant: 'destructive' 
-      });
-    } finally {
-      setExportingId(null);
-    }
-  };
-
-  const handleGeneratePDF = async (req: PaymentRequest) => {
-    try {
-      setExportingId(req.id);
-      
-      // 使用Excel导出功能的数据结构 - 确保与Excel完全一致
-      const { data: excelData, error } = await supabase.rpc('get_payment_request_data_v2_1124', {
-        p_record_ids: req.logistics_record_ids
-      });
-
-      if (error) throw error;
-
-      // 生成PDF HTML内容 - 使用与Excel导出完全相同的逻辑
-      const generatePaymentRequestPDF = async (requestData: PaymentRequestV2Response): Promise<string> => {
-        if (!requestData) {
-          throw new Error('付款申请单数据不能为空');
-        }
-
-        const records: LogisticsRecordWithPartners[] = Array.isArray(requestData.records) 
-          ? requestData.records.map(rec => ({
-              ...rec,
-              auto_number: rec.auto_number || '',
-              unloading_date: rec.unloading_date || null,
-              partner_costs: rec.partner_costs?.map(cost => ({
-                ...cost,
-                level: cost.level ?? 0,
-              })),
-            }))
-          : [];
-
-        // 获取项目合作方信息，用于确定上下级关系和链路验证
-        const { data: projectsData } = await supabase.from('projects').select('id, name');
-        const { data: projectPartnersData } = await supabase.from('project_partners').select(`
-          project_id,
-          partner_id,
-          level,
-          partner_chains!inner(chain_name)
-        `);
-        
-        const projectsByName = new Map((projectsData || []).map(p => [p.name, p.id]));
-        const projectPartnersByProjectId = (projectPartnersData || []).reduce((acc, pp) => {
-          if (!acc.has(pp.project_id)) acc.set(pp.project_id, []);
-          acc.get(pp.project_id).push({
-            ...pp,
-            chain_name: pp.partner_chains?.chain_name
-          });
-          return acc;
-        }, new Map());
-        
-        // ✅ 修复：使用与Excel导出完全相同的分组逻辑，并按链路验证
-        const sheetMap = new Map<string, PaymentSheet>();
-        for (const rec of records) {
-          const costs = Array.isArray(rec.partner_costs) ? rec.partner_costs : [];
-          
-          // ✅ 关键验证：获取该运单所属链路的合作方配置，用于验证
-          const projectName = rec.project_name;
-          const projectId = projectsByName.get(projectName);
-          const allPartnersInProject = projectId ? projectPartnersByProjectId.get(projectId) || [] : [];
-          const partnersInChain = rec.chain_name 
-            ? allPartnersInProject.filter((p) => p.chain_name === rec.chain_name)
-            : [];
-          
-          for (const cost of costs) {
-            // ✅ 关键验证：确保合作方属于该运单的实际链路
-            if (rec.chain_name && partnersInChain.length > 0) {
-              const partnerInChain = partnersInChain.find((p) => p.partner_id === cost.partner_id);
-              if (!partnerInChain) {
-                // 合作方不属于该运单的链路，跳过（这不应该发生，因为数据库函数已经过滤了）
-                continue;
-              }
-            }
-            
-            // ✅ 修复：按链路分组，确保不同链路的运单不会合并到同一个sheet
-            const chainIdForKey = (rec as { chain_id?: string }).chain_id || 'no-chain';
-            const key = `${cost.partner_id}_${chainIdForKey}`;
-            
-            if (!sheetMap.has(key)) {
-              sheetMap.set(key, {
-                paying_partner_id: cost.partner_id,
-                paying_partner_full_name: (cost.full_name as string) || (cost.partner_name as string) || '',
-                paying_partner_bank_account: (cost.bank_account as string) || '',
-                paying_partner_bank_name: (cost.bank_name as string) || '',
-                paying_partner_branch_name: (cost.branch_name as string) || '',
-                record_count: 0,
-                total_payable: 0,
-                project_name: rec.project_name,
-                chain_name: (rec.chain_name as string | undefined),
-                records: [],
-              });
-            }
-            const sheet = sheetMap.get(key);
-            if (sheet && !sheet.records.some((r) => r.record.id === rec.id)) {
-              sheet.record_count += 1;
-            }
-            if (sheet) {
-              sheet.records.push({ record: rec, payable_amount: cost.payable_amount });
-              sheet.total_payable += Number(cost.payable_amount || 0);
-            }
-          }
-        }
-        
-        // 过滤掉最高级别的合作方，并按级别排序 - 与Excel导出逻辑一致
-        const filteredSheets = Array.from(sheetMap.values()).filter((sheet) => {
-          const projectName = sheet.project_name;
-          const projectId = projectsByName.get(projectName);
-          const allPartnersInProject = projectId ? projectPartnersByProjectId.get(projectId) || [] : [];
-          const partnersInChain = allPartnersInProject.filter((p) => !sheet.chain_name || p.chain_name === sheet.chain_name);
-          const maxLevelInChain = partnersInChain.length > 0 ? Math.max(...partnersInChain.map((p) => p.level || 0)) : 0;
-          const currentPartnerInfo = partnersInChain.find((p) => p.partner_id === sheet.paying_partner_id);
-          
-          // 跳过最高级别的合作方
-          if (currentPartnerInfo && currentPartnerInfo.level === maxLevelInChain) {
-            return false;
-          }
-          return true;
-        });
-        
-        // 按合作方级别排序，级别高的在前面
-        const sortedSheets = filteredSheets.sort((a, b) => {
-          const projectNameA = a.project_name;
-          const projectNameB = b.project_name;
-          const projectIdA = projectsByName.get(projectNameA);
-          const projectIdB = projectsByName.get(projectNameB);
-          
-          const allPartnersInProjectA = projectIdA ? projectPartnersByProjectId.get(projectIdA) || [] : [];
-          const allPartnersInProjectB = projectIdB ? projectPartnersByProjectId.get(projectIdB) || [] : [];
-          
-          const partnersInChainA = allPartnersInProjectA.filter((p) => !a.chain_name || p.chain_name === a.chain_name);
-          const partnersInChainB = allPartnersInProjectB.filter((p) => !b.chain_name || p.chain_name === b.chain_name);
-          
-          const currentPartnerInfoA = partnersInChainA.find((p) => p.partner_id === a.paying_partner_id);
-          const currentPartnerInfoB = partnersInChainB.find((p) => p.partner_id === b.paying_partner_id);
-          
-          const levelA = currentPartnerInfoA?.level || 0;
-          const levelB = currentPartnerInfoB?.level || 0;
-          
-          // 按级别降序排序（级别高的在前面）
-          return levelB - levelA;
-        });
-        
-        const sheetData = { sheets: sortedSheets };
-
-        // 生成单个合作方的表格 - 完全按照Excel导出逻辑
-        const generatePartnerTable = (sheet: PaymentSheet, index: number) => {
-          const sorted = (sheet.records || []).slice().sort((a, b) => 
-            String(a.record.auto_number || "").localeCompare(String(b.record.auto_number || ""))
-          );
-          
-          const payingPartnerName = sheet.paying_partner_full_name || "";
-          const bankAccount = sheet.paying_partner_bank_account || "";
-          const bankName = sheet.paying_partner_bank_name || "";
-          const branchName = sheet.paying_partner_branch_name || "";
-          
-          console.log(`生成第 ${index + 1} 个表格，合作方: ${payingPartnerName}`);
-          
-          // 获取上一级合作方信息，与Excel导出逻辑一致
-          const parentTitle = "中科智运(云南)供应链科技有限公司";
-          
-          // 简化逻辑：暂时使用默认标题，后续可以优化
-          // TODO: 实现完整的上一级合作方查找逻辑
-          
-          return `
-            <div class="partner-section">
-              <!-- 每个表格的独立文档标题 - 与Excel导出逻辑一致 -->
-              <div class="header">
-                <div class="company-title">${parentTitle}支付申请表</div>
-              </div>
-              
-              <!-- 合作方信息头部 - 与Excel导出逻辑一致 -->
-              <div class="partner-header">
-                <div class="partner-title">项目名称：${sheet.project_name}</div>
-                <div class="request-id">申请编号：${req.request_id}</div>
-              </div>
-              
-              <table class="main-table">
-                <thead style="display: table-header-group !important;">
-                  <tr class="header-row" style="display: table-row !important;">
-                    <th rowspan="2" style="display: table-cell !important; visibility: visible !important; background: transparent !important; border: 1px solid #000 !important; padding: 4px 6px !important; text-align: center !important; font-size: 11px !important; font-weight: bold !important;">序号</th>
-                    <th rowspan="2" style="display: table-cell !important; visibility: visible !important; background: transparent !important; border: 1px solid #000 !important; padding: 4px 6px !important; text-align: center !important; font-size: 11px !important; font-weight: bold !important;">实际出发时间</th>
-                    <th rowspan="2" style="display: table-cell !important; visibility: visible !important; background: transparent !important; border: 1px solid #000 !important; padding: 4px 6px !important; text-align: center !important; font-size: 11px !important; font-weight: bold !important;">实际到达时间</th>
-                    <th rowspan="2" style="display: table-cell !important; visibility: visible !important; background: transparent !important; border: 1px solid #000 !important; padding: 4px 6px !important; text-align: center !important; font-size: 11px !important; font-weight: bold !important;">起始地</th>
-                    <th rowspan="2" style="display: table-cell !important; visibility: visible !important; background: transparent !important; border: 1px solid #000 !important; padding: 4px 6px !important; text-align: center !important; font-size: 11px !important; font-weight: bold !important;">目的地</th>
-                    <th rowspan="2" style="display: table-cell !important; visibility: visible !important; background: transparent !important; border: 1px solid #000 !important; padding: 4px 6px !important; text-align: center !important; font-size: 11px !important; font-weight: bold !important;">货物</th>
-                    <th rowspan="2" style="display: table-cell !important; visibility: visible !important; background: transparent !important; border: 1px solid #000 !important; padding: 4px 6px !important; text-align: center !important; font-size: 11px !important; font-weight: bold !important;">司机</th>
-                    <th rowspan="2" style="display: table-cell !important; visibility: visible !important; background: transparent !important; border: 1px solid #000 !important; padding: 4px 6px !important; text-align: center !important; font-size: 11px !important; font-weight: bold !important;">司机电话</th>
-                    <th rowspan="2" style="display: table-cell !important; visibility: visible !important; background: transparent !important; border: 1px solid #000 !important; padding: 4px 6px !important; text-align: center !important; font-size: 11px !important; font-weight: bold !important;">车牌号</th>
-                    <th rowspan="2" style="display: table-cell !important; visibility: visible !important; background: transparent !important; border: 1px solid #000 !important; padding: 4px 6px !important; text-align: center !important; font-size: 11px !important; font-weight: bold !important;">吨位</th>
-                    <th rowspan="2" style="display: table-cell !important; visibility: visible !important; background: transparent !important; border: 1px solid #000 !important; padding: 4px 6px !important; text-align: center !important; font-size: 11px !important; font-weight: bold !important;">承运人运费</th>
-                    <th colspan="4" style="display: table-cell !important; visibility: visible !important; background: transparent !important; border: 1px solid #000 !important; padding: 4px 6px !important; text-align: center !important; font-size: 11px !important; font-weight: bold !important;">收款人信息</th>
-                  </tr>
-                  <tr class="sub-header-row" style="display: table-row !important;">
-                    <th style="display: table-cell !important; visibility: visible !important; background: transparent !important; border: 1px solid #000 !important; padding: 4px 6px !important; text-align: center !important; font-size: 11px !important; font-weight: bold !important;">收款人</th>
-                    <th style="display: table-cell !important; visibility: visible !important; background: transparent !important; border: 1px solid #000 !important; padding: 4px 6px !important; text-align: center !important; font-size: 11px !important; font-weight: bold !important;">收款银行账号</th>
-                    <th style="display: table-cell !important; visibility: visible !important; background: transparent !important; border: 1px solid #000 !important; padding: 4px 6px !important; text-align: center !important; font-size: 11px !important; font-weight: bold !important;">开户行名称</th>
-                    <th style="display: table-cell !important; visibility: visible !important; background: transparent !important; border: 1px solid #000 !important; padding: 4px 6px !important; text-align: center !important; font-size: 11px !important; font-weight: bold !important;">支行网点</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  ${sorted.map((item, index: number) => {
-                    const rec = item.record;
-                    const loadingDate = (rec.loading_date as string) || '';
-                    let finalUnloadingDate = rec.unloading_date as string | null;
-                    if (!finalUnloadingDate) {
-                      finalUnloadingDate = loadingDate;
-                    }
-                    return `
-                      <tr class="data-row">
-                        <td class="serial-number">${index + 1}</td>
-                        <td>${loadingDate}</td>
-                        <td>${finalUnloadingDate || ''}</td>
-                        <td>${(rec.loading_location as string) || ''}</td>
-                        <td>${(rec.unloading_location as string) || ''}</td>
-                        <td>${(rec.cargo_type as string) || '普货'}</td>
-                        <td>${(rec.driver_name as string) || ''}</td>
-                        <td>${(rec.driver_phone as string) || ''}</td>
-                        <td>${(rec.license_plate as string) || ''}</td>
-                        <td>${(rec.loading_weight as number | null) || ''}</td>
-                        <td class="amount-cell">${(item.payable_amount || 0).toFixed(2)}</td>
-                        <td>${payingPartnerName}</td>
-                        <td>${bankAccount}</td>
-                        <td>${bankName}</td>
-                        <td>${branchName}</td>
-                      </tr>
-                    `;
-                  }).join('')}
-                  <tr class="total-row">
-                    <td colspan="10" class="remarks-label">备注：</td>
-                    <td class="total-amount">${sheet.total_payable.toFixed(2)}</td>
-                    <td colspan="4"></td>
-                  </tr>
-                </tbody>
-              </table>
-              
-              <!-- 每个表格下方的签字区域 -->
-              <div class="table-signature-section">
-                <table class="signature-table">
-                  <tr>
-                    <td class="signature-cell">信息专员签字</td>
-                    <td class="signature-cell">信息部审核签字</td>
-                    <td class="signature-cell">业务负责人签字</td>
-                    <td class="signature-cell">财务会计审核</td>
-                    <td class="signature-cell">复核审批人签字</td>
-                    <td class="signature-cell">业务总签字</td>
-                    <td class="signature-cell">办公室领导复核</td>
-                    <td class="signature-cell">董事长签字</td>
-                  </tr>
-                  <tr>
-                    <td class="signature-space"></td>
-                    <td class="signature-space"></td>
-                    <td class="signature-space"></td>
-                    <td class="signature-space"></td>
-                    <td class="signature-space"></td>
-                    <td class="signature-space"></td>
-                    <td class="signature-space"></td>
-                    <td class="signature-space"></td>
-                  </tr>
-                </table>
-              </div>
-            </div>
-          `;
-        };
-
-        // 计算总金额
-        const totalAmount = sheetData.sheets.reduce((sum: number, sheet) => sum + (sheet.total_payable || 0), 0);
-
-        return `
-          <!DOCTYPE html>
-          <html lang="zh-CN">
-          <head>
-            <meta charset="UTF-8">
-            <meta name="viewport" content="width=device-width, initial-scale=1.0">
-            <title>支付申请表 - ${req.request_id}</title>
-            <style>
-              @media print {
-                @page { size: A4 landscape; margin: 5mm; }
-                body { margin: 0; padding: 0; font-family: 'Microsoft YaHei', Arial, sans-serif; font-size: 10px; line-height: 1.0; color: #000; }
-              }
-              body { font-family: 'Microsoft YaHei', Arial, sans-serif; font-size: 12px; line-height: 1.2; color: #000; margin: 20mm 0 0 0; padding: 15px; background: white; }
-              .header { text-align: center; margin-bottom: 20px; }
-              .company-title { font-size: 18px; font-weight: bold; margin-bottom: 10px; }
-              .form-title { font-size: 16px; font-weight: bold; margin-bottom: 15px; }
-              .form-info { display: flex; justify-content: space-between; margin-bottom: 20px; font-size: 12px; }
-              .partner-section { margin-bottom: 40px; page-break-before: always; page-break-inside: avoid; }
-              .partner-section:first-child { page-break-before: auto; }
-              .partner-header { display: flex; justify-content: space-between; margin-bottom: 15px; font-size: 12px; font-weight: bold; }
-              .partner-title { color: #333; }
-              .request-id { color: #666; }
-              .main-table { width: 100%; border-collapse: collapse; margin-bottom: 0; table-layout: auto; }
-              .signature-table { width: 100%; table-layout: auto; }
-              .main-table th { border: 1px solid #000; padding: 2px 4px; text-align: center; font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-              .main-table td { border: 1px solid #000; padding: 2px 4px; text-align: center; font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-              .main-table thead tr:last-child th { border-bottom: 1px solid #000; }
-              .main-table tbody tr:first-child td { border-top: none !important; }
-              .main-table tbody tr:first-child td:not(:first-child) { border-top: none !important; }
-              .main-table tbody tr:first-child td { border-top: 0 !important; }
-              .main-table th { background: transparent; font-weight: bold; display: table-cell; }
-              .main-table .header-row th { background: transparent; font-weight: bold; display: table-cell; }
-              .main-table .sub-header-row th { background: transparent; font-weight: bold; display: table-cell; }
-              .main-table thead { display: table-header-group; }
-              .main-table thead tr { display: table-row; }
-              .main-table thead th { display: table-cell !important; visibility: visible !important; }
-              .main-table thead { display: table-header-group !important; }
-              .main-table thead tr { display: table-row !important; }
-              .main-table thead th { display: table-cell !important; visibility: visible !important; opacity: 1 !important; height: auto !important; min-height: 20px !important; }
-              .main-table .data-row td { text-align: left; }
-              .main-table .data-row td:first-child { text-align: center; }
-              .main-table .data-row td:nth-child(11), .main-table .data-row td:nth-child(12), .main-table .data-row td:nth-child(13), .main-table .data-row td:nth-child(14), .main-table .data-row td:nth-child(15) { text-align: right; }
-              .total-row { font-weight: bold; background: #f8f8f8; }
-              .shipper-cell { background: #f9f9f9; font-weight: bold; vertical-align: middle; }
-              .serial-number { text-align: center; }
-              .amount-cell { text-align: right; }
-              .total-label { text-align: center; font-weight: bold; }
-              .total-amount { text-align: right; font-weight: bold; }
-              .remarks-section { margin: 15px 0; }
-              .remarks-label { font-weight: bold; margin-bottom: 5px; }
-              .table-signature-section { margin-top: 0; margin-bottom: 0; padding-top: 0; }
-              .signature-table { width: 100%; border-collapse: collapse; margin-top: 0; margin-bottom: 0; table-layout: fixed; }
-              .signature-table td { border: 1px solid #000; padding: 4px; text-align: center; font-size: 10px; width: 12.5%; }
-              .signature-table { border-collapse: collapse; }
-              .signature-table tr:first-child td { border-top: none !important; }
-              .signature-table .signature-cell { background: #f9f9f9; font-weight: bold; height: 30px; }
-              .signature-table .signature-space { height: 80px; background: white; }
-              .remarks-label { text-align: left !important; font-weight: bold; }
-              .print-button { position: fixed; top: 20px; right: 20px; z-index: 1000; background: #2563eb; color: white; border: none; padding: 10px 20px; border-radius: 5px; cursor: pointer; font-size: 12px; }
-              .print-button:hover { background: #1d4ed8; }
-              @media print { .print-button { display: none; } }
-            </style>
-          </head>
-          <body>
-            <button class="print-button" onclick="window.print()">🖨️ 打印申请表</button>
-            
-
-            ${sheetData.sheets.map((sheet, index: number) => 
-              generatePartnerTable(sheet, index)
-            ).join('')}
-
-            <div class="remarks-section">
-              <div class="remarks-label">备注:</div>
-            </div>
-          </body>
-          </html>
-        `;
-      };
-
-      // 生成PDF内容
-      const printHTML = await generatePaymentRequestPDF(excelData);
-      
-      // 在对话框中显示（兼容企业微信环境）
-      setHtmlPreviewDialog({
-        open: true,
-        title: `付款申请单 - ${req.request_id}`,
-        htmlContent: printHTML
-      });
-
-      toast({ 
-        title: '申请单加载成功', 
-        description: `已加载付款申请单，包含 ${req.logistics_record_ids.length} 条运单。` 
-      });
-    } catch (error) {
-      console.error('生成PDF失败:', error);
-      toast({ title: '生成PDF失败', description: error instanceof Error ? error.message : String(error), variant: 'destructive' });
-    } finally {
-      setExportingId(null);
     }
   };
 
@@ -786,9 +344,16 @@ export default function MobilePaymentRequestsList() {
 
       if (error) throw error;
 
+      // 后端对不满足条件的申请单（如已不是已付款）返回 success:false，不能提示成功
+      const cancelResult = data as { success?: boolean; message?: string } | null;
+      if (cancelResult && cancelResult.success === false) {
+        toast({ title: '取消付款失败', description: cancelResult.message || '该申请单当前状态不能取消付款', variant: 'destructive' });
+        fetchPaymentRequests();
+        return;
+      }
       toast({ 
         title: '取消付款成功', 
-        description: `已取消 ${(data as RPCResponse)?.waybill_count || 0} 条运单的付款状态，运单状态回退到"未付款"。` 
+        description: `已取消 ${(data as RPCResponse)?.waybill_count || 0} 条运单的付款状态，申请单已回到"已审批待支付"。` 
       });
       
       // 刷新数据
@@ -880,33 +445,39 @@ export default function MobilePaymentRequestsList() {
     (value || 0).toLocaleString('zh-CN', { style: 'currency', currency: 'CNY' });
 
   const handleApproval = async (req: PaymentRequest) => {
+    // 权限检查（与按钮显示条件一致）
+    if (!hasButtonAccess('finance.approve_payment')) {
+      toast({
+        title: '权限不足',
+        description: '您没有审批付款申请的权限。请联系管理员在权限管理中分配 "finance.approve_payment" 权限。',
+        variant: 'destructive'
+      });
+      return;
+    }
+
     try {
       setExportingId(req.id);
-      
-      // 更新申请状态为已审批
-      const { error } = await supabase
-        .from('payment_requests')
-        .update({ status: 'Approved' })
-        .eq('id', req.id);
-      
-      if (error) {
-        console.error('审批失败:', error);
-        toast({ title: "审批失败", description: error.message, variant: "destructive" });
-        return;
+
+      // 走后端审批函数（传单个申请单号）：由后端校验权限并同步运单状态，非待审批的申请单会被跳过
+      const { data, error } = await paymentApi.batchApprovePaymentRequests(supabase, {
+        p_request_ids: [req.request_id]
+      });
+
+      if (error) throw error;
+
+      const result = data as { success: boolean; message: string; approved_count: number };
+      if (result.approved_count > 0) {
+        toast({ title: "审批成功", description: "付款申请已审批通过" });
+      } else {
+        toast({ title: "审批未完成", description: "该申请单不是待审批状态，未做审批", variant: "destructive" });
       }
-      
-      toast({ title: "审批成功", description: "付款申请已审批通过" });
       fetchPaymentRequests();
     } catch (error) {
       console.error('审批操作失败:', error);
-      toast({ title: "审批失败", description: "操作失败，请重试", variant: "destructive" });
+      toast({ title: "审批失败", description: error instanceof Error ? error.message : "操作失败，请重试", variant: "destructive" });
     } finally {
       setExportingId(null);
     }
-  };
-
-  const handleApprovalClick = (req: PaymentRequest) => {
-    setShowApprovalPage(req);
   };
 
   // 如果显示审批页面，渲染 MobilePaymentApproval

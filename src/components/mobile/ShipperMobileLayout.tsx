@@ -16,7 +16,6 @@ import {
   Bell, 
   DollarSign, 
   FileText, 
-  Upload, 
   History, 
   Truck,
   Settings,
@@ -58,12 +57,6 @@ const shipperMenuItems = [
     href: '/m/shipper/recharge',
     icon: Wallet,
     description: '账户余额充值'
-  },
-  {
-    name: '提交回单',
-    href: '/m/shipper/submit-receipt',
-    icon: Upload,
-    description: '上传银行回单'
   },
   {
     name: '运单查询',

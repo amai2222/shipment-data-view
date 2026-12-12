@@ -17,7 +17,6 @@ import {
   ArrowRight,
   Calendar,
   DollarSign,
-  FileText,
   CheckCircle,
   XCircle
 } from 'lucide-react';
@@ -204,15 +203,9 @@ export default function MobileShipperPendingPayments() {
                           ¥{invoice.remaining_amount.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                         </p>
                       </div>
-                      <Button
-                        size="sm"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          navigate(`/m/shipper/submit-receipt?requestNumber=${invoice.request_number}`);
-                        }}
-                      >
-                        提交回单
-                      </Button>
+                      <p className="text-xs text-gray-500 text-right">
+                        收款由中科平台财务提交，如需登记收款请联系财务
+                      </p>
                     </div>
                   </CardContent>
                 </Card>
@@ -360,13 +353,9 @@ function MobileShipperPaymentDetail({ id }: { id: string }) {
             )}
 
             <div className="pt-4 border-t border-gray-200">
-              <Button
-                className="w-full"
-                onClick={() => navigate(`/m/shipper/submit-receipt?requestNumber=${invoice.request_number}`)}
-              >
-                <FileText className="h-4 w-4 mr-2" />
-                提交电子回单
-              </Button>
+              <p className="text-xs text-gray-500 text-center">
+                收款由中科平台财务提交，如需登记收款请联系财务
+              </p>
             </div>
           </CardContent>
         </Card>

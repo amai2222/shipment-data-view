@@ -11,6 +11,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import { supabase } from "@/integrations/supabase/client";
+import * as paymentApi from '@/services/paymentInvoiceApi';
 import { PageHeader } from "@/components/PageHeader";
 import { FileText, Search, Filter, Eye, Edit, Download, RefreshCw, X, CheckCircle, FileDown, CheckSquare, Square, Trash2, Ban, CalendarIcon, Building, Users, RotateCcw, Copy, Receipt } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -469,71 +470,6 @@ export default function InvoiceRequestManagement() {
     }
   };
 
-  // 确认开票
-  const approveInvoice = async (requestId: string) => {
-    try {
-      // 1. 更新开票申请单状态
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const { data: requestData, error: requestError } = await (supabase.from('invoice_requests') as any).update({ 
-          status: 'Approved',
-          updated_at: new Date().toISOString()
-        })
-        .eq('id', requestId);
-
-      if (requestError) throw requestError;
-
-      // 2. 获取开票申请单详情，更新相关运单的开票状态
-      const { data: requestDetails, error: detailsError } = await supabase
-        .from('invoice_request_details')
-        .select('logistics_record_id')
-        .eq('invoice_request_id', requestId);
-
-      if (detailsError) throw detailsError;
-
-      if (requestDetails && requestDetails.length > 0) {
-        // 3. 更新运单记录的开票状态
-        const recordIds = (requestDetails as Array<{ logistics_record_id: string }>).map(detail => detail.logistics_record_id);
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const { error: updateError } = await (supabase.from('logistics_records') as any).update({ 
-            invoice_status: 'Invoiced',
-            invoice_completed_at: new Date().toISOString()
-          })
-          .in('id', recordIds);
-
-        if (updateError) throw updateError;
-
-        // 4. 更新 logistics_partner_costs 表的开票状态
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const { error: costsError } = await (supabase.from('logistics_partner_costs') as any).update({ 
-            invoice_status: 'Invoiced',
-            invoice_completed_at: new Date().toISOString()
-          })
-          .in('logistics_record_id', recordIds);
-
-        if (costsError) throw costsError;
-      }
-
-      toast({
-        title: "确认成功",
-        description: "开票申请单已确认，相关运单状态已更新",
-      });
-      loadInvoiceRequests();
-    } catch (error) {
-      console.error('确认开票失败:', error);
-      toast({
-        title: "确认失败",
-        description: error instanceof Error ? error.message : '无法确认开票',
-        variant: "destructive",
-      });
-    }
-  };
-
-  // 处理作废
-  const handleVoidRequest = (request: InvoiceRequest) => {
-    setSelectedRequest(request);
-    setIsVoidDialogOpen(true);
-  };
-
   // 选择相关函数（参考财务付款页面）
   const handleRequestSelect = (requestId: string) => {
     setSelection(prev => {
@@ -639,109 +575,50 @@ export default function InvoiceRequestManagement() {
     }
   };
 
-  // 旧的实现（已废弃）
-  const handleBatchInvoice_OLD = async () => {
-    if (selection.selectedIds.size === 0) return;
-    
-    setIsBatchProcessing(true);
-    try {
-      const selectedIds = Array.from(selection.selectedIds);
-      
-      // 1. 更新开票申请单状态为已完成
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const { error } = await (supabase.from('invoice_requests') as any).update({ 
-          status: 'Completed',
-          updated_at: new Date().toISOString()
-        })
-        .in('id', selectedIds);
-
-      if (error) throw error;
-
-      // 2. 获取所有相关运单记录ID
-      const { data: requestDetails, error: detailsError } = await supabase
-        .from('invoice_request_details')
-        .select('logistics_record_id')
-        .in('invoice_request_id', selectedIds);
-
-      if (detailsError) throw detailsError;
-
-      if (requestDetails && requestDetails.length > 0) {
-        // 3. 更新运单记录的开票状态
-        const recordIds = (requestDetails as Array<{ logistics_record_id: string }>).map(detail => detail.logistics_record_id);
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const { error: updateError } = await (supabase.from('logistics_records') as any).update({ 
-            invoice_status: 'Invoiced',
-            invoice_completed_at: new Date().toISOString()
-          })
-          .in('id', recordIds);
-
-        if (updateError) throw updateError;
-
-        // 4. 更新 logistics_partner_costs 表的开票状态
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const { error: costsError } = await (supabase.from('logistics_partner_costs') as any).update({ 
-            invoice_status: 'Invoiced',
-            invoice_completed_at: new Date().toISOString()
-          })
-          .in('logistics_record_id', recordIds);
-
-        if (costsError) throw costsError;
-      }
-
-      toast({
-        title: "批量开票成功",
-        description: `已完成 ${selection.selectedIds.size} 个开票申请单的开票，相关运单状态已更新为已开票`,
-      });
-      
-      loadInvoiceRequests();
-      setSelection({ mode: 'none', selectedIds: new Set() });
-    } catch (error) {
-      console.error('批量开票失败:', error);
-      toast({
-        title: "批量开票失败",
-        description: error instanceof Error ? error.message : '无法批量开票',
-        variant: "destructive",
-      });
-    } finally {
-      setIsBatchProcessing(false);
-    }
-  };
-
-  // 批量取消开票（回滚开票状态到已审批待开票）- 只对已开票状态起作用
+  // 批量取消审批：后端 batch_rollback_invoice_approval_1126 只把"已审批待开票"回退为"待审核"。
+  // "已开票"的申请单不能直接改状态，需要先作废 / 退款后再处理。
   const handleBatchCancelInvoice = async () => {
     if (selection.selectedIds.size === 0) return;
-    
+
     setIsBatchProcessing(true);
     try {
       const selectedIds = Array.from(selection.selectedIds);
       const selectedReqs = invoiceRequests.filter(r => selectedIds.includes(r.id));
-      
-      // 只处理已开票状态的申请单
-      const completedReqs = selectedReqs.filter(r => r.status === 'Completed');
-      const skippedCount = selectedReqs.length - completedReqs.length;
-      
-      if (completedReqs.length === 0) {
+
+      // 只处理已审批待开票状态的申请单
+      const approvedReqs = selectedReqs.filter(r => r.status === 'Approved');
+      const completedCount = selectedReqs.filter(r => r.status === 'Completed').length;
+      const otherSkippedCount = selectedReqs.length - approvedReqs.length - completedCount;
+
+      if (approvedReqs.length === 0) {
         toast({
           title: "提示",
-          description: "没有选择任何已开票的申请单。批量取消开票只对\"已开票\"状态有效。",
+          description: completedCount > 0
+            ? `选中的 ${completedCount} 个申请单已开票完成，请先作废/退款后再处理。`
+            : "没有选择任何已审批待开票的申请单。",
+          variant: completedCount > 0 ? "destructive" : "default",
         });
         setIsBatchProcessing(false);
         return;
       }
-      
-      const completedIds = completedReqs.map(r => r.id);
-      
-      // 只回滚已开票状态的申请单到已审批待开票
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const { error } = await (supabase.from('invoice_requests') as any).update({ status: 'Approved', updated_at: new Date().toISOString() })
-        .in('id', completedIds)
-        .eq('status', 'Completed');
+
+      const { data, error } = await paymentApi.batchRollbackInvoiceApproval(supabase, {
+        p_request_ids: approvedReqs.map(r => r.id)
+      });
 
       if (error) throw error;
 
-      let description = `已将 ${completedReqs.length} 个开票申请单的状态回滚到"已审批待开票"。`;
-      if (skippedCount > 0) {
-        description += `\n已跳过 ${skippedCount} 个非已开票状态的申请单。`;
+      const result = data as { rollback_count?: number; failed_count?: number };
+
+      let description = `已将 ${result.rollback_count || 0} 个开票申请单的状态回滚到"待审核"。`;
+      if (completedCount > 0) {
+        description += `\n${completedCount} 个申请单已开票完成，请先作废/退款后再处理。`;
+      }
+      if (otherSkippedCount > 0) {
+        description += `\n已跳过 ${otherSkippedCount} 个非已审批待开票状态的申请单。`;
+      }
+      if (result.failed_count && result.failed_count > 0) {
+        description += `\n失败 ${result.failed_count} 个。`;
       }
 
       toast({
@@ -796,16 +673,33 @@ export default function InvoiceRequestManagement() {
       
       if (error) throw error;
       
-      const result = data as { success: boolean; deleted_requests: number; affected_logistics_records: number } | null;
-      if (result.success) {
-        let description = `已永久删除 ${result.deleted_requests} 个开票申请单，${result.affected_logistics_records} 条运单状态已回滚为未开票。`;
+      const result = data as {
+        success: boolean;
+        message?: string;
+        deleted_requests?: number;
+        affected_logistics_records?: number;
+        skipped_count?: number;
+      } | null;
+      if (result?.success) {
+        let description = `已永久删除 ${result.deleted_requests || 0} 个开票申请单，${result.affected_logistics_records || 0} 条运单状态已回滚为未开票。`;
         if (skippedCompleted > 0) {
           description += `\n已跳过 ${skippedCompleted} 个已开票的申请单。`;
+        }
+        // 后端会跳过已收款等不可删除的申请单
+        if ((result.skipped_count || 0) > 0) {
+          description += `\n后端跳过 ${result.skipped_count} 个不可删除的申请单（已收款等）。`;
         }
         
         toast({
           title: "作废成功",
           description: description,
+        });
+      } else {
+        // // 后端执行失败时返回 success:false（HTTP 200），不能提示成功
+        toast({
+          title: "作废失败",
+          description: result?.message || '没有申请单被删除（可能已收款或状态已变化），请刷新后重试',
+          variant: "destructive",
         });
       }
       
@@ -927,15 +821,6 @@ export default function InvoiceRequestManagement() {
     }
   };
 
-  // 处理查看运单详情
-  const handleViewLogisticsRecord = async (logisticsRecordId: string) => {
-    const record = await fetchFullLogisticsRecord(logisticsRecordId);
-    if (record) {
-      setSelectedLogisticsRecordForView(record);
-      setIsLogisticsFormDialogOpen(true);
-    }
-  };
-
   // ✅ 新增：处理查看运单详情（使用WaybillDetailDialog）
   const handleViewWaybillDetail = async (recordId: string) => {
     const record = await fetchFullLogisticsRecord(recordId);
@@ -967,11 +852,6 @@ export default function InvoiceRequestManagement() {
     }
   };
 
-  // 处理确认开票
-  const handleApproveInvoice = (request: InvoiceRequest) => {
-    approveInvoice(request.id);
-  };
-
   // 完成开票（单个）
   const handleCompleteInvoice = async (request: InvoiceRequest) => {
     try {
@@ -995,66 +875,6 @@ export default function InvoiceRequestManagement() {
         title: "开票失败", 
         description: error instanceof Error ? error.message : '未知错误', 
         variant: 'destructive' 
-      });
-    }
-  };
-
-  // 旧的实现（已废弃）
-  const handleCompleteInvoice_OLD = async (request: InvoiceRequest) => {
-    try {
-      // 更新开票申请单状态为已完成
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const { error: requestError } = await (supabase.from('invoice_requests') as any).update({ 
-          status: 'Completed',
-          updated_at: new Date().toISOString()
-        })
-        .eq('id', request.id);
-
-      if (requestError) throw requestError;
-
-      // 获取申请单详情，更新相关运单的开票状态
-      const { data: requestDetails, error: detailsError } = await supabase
-        .from('invoice_request_details')
-        .select('logistics_record_id')
-        .eq('invoice_request_id', request.id);
-
-      if (detailsError) throw detailsError;
-
-      if (requestDetails && requestDetails.length > 0) {
-        const recordIds = (requestDetails as Array<{ logistics_record_id: string }>).map(detail => detail.logistics_record_id);
-        
-        // 更新运单记录的开票状态
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const { error: updateError } = await (supabase.from('logistics_records') as any).update({ 
-            invoice_status: 'Invoiced',
-            invoice_completed_at: new Date().toISOString()
-          })
-          .in('id', recordIds);
-
-        if (updateError) throw updateError;
-
-        // 更新 logistics_partner_costs 表的开票状态
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const { error: costsError } = await (supabase.from('logistics_partner_costs') as any).update({ 
-            invoice_status: 'Invoiced',
-            invoice_completed_at: new Date().toISOString()
-          })
-          .in('logistics_record_id', recordIds);
-
-        if (costsError) throw costsError;
-      }
-
-      toast({
-        title: "开票成功",
-        description: "开票申请单已完成，相关运单状态已更新为已开票",
-      });
-      loadInvoiceRequests();
-    } catch (error) {
-      console.error('完成开票失败:', error);
-      toast({
-        title: "开票失败",
-        description: error instanceof Error ? error.message : '无法完成开票',
-        variant: "destructive",
       });
     }
   };
@@ -1708,13 +1528,13 @@ export default function InvoiceRequestManagement() {
     },
     {
       key: 'cancel-invoice',
-      label: '批量取消开票',
+      label: '批量取消审批',
       icon: <RotateCcw className="mr-2 h-4 w-4" />,
       variant: 'default',
       className: 'bg-orange-600 hover:bg-orange-700 text-white border-0',
       needConfirm: true,
-      confirmTitle: `确认批量取消开票 ${selectionCount} 个申请单`,
-      confirmDescription: '此操作将把已开票的申请单状态回滚到"已审批待开票"。请确认操作。',
+      confirmTitle: `确认批量取消审批 ${selectionCount} 个申请单`,
+      confirmDescription: '此操作将把"已审批待开票"的申请单回滚为"待审核"。"已开票"的申请单不能直接回退，请先作废/退款后再处理。请确认操作。',
       onClick: handleBatchCancelInvoice
     },
     {
@@ -2190,6 +2010,13 @@ export default function InvoiceRequestManagement() {
                               confirmTitle: '查看开票申请单',
                               confirmDescription: `确定要查看申请单 ${request.request_number} 的详细信息吗？`,
                               onClick: () => viewInvoiceRequestForm(request)
+                            },
+                            {
+                              label: '编辑',
+                              icon: <Edit className="mr-2 h-4 w-4" />,
+                              variant: 'outline',
+                              className: 'border-orange-300 text-orange-700 hover:bg-orange-50 transition-all duration-200',
+                              onClick: () => handleEditStatus(request)
                             },
                             ...(request.status === 'Approved' ? [{
                               label: '开票',

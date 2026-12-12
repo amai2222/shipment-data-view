@@ -121,14 +121,6 @@ export const getPartnerChainNameById = (client: DbCapableClient, chainId: string
   runQuery<PartnerChainName>(client.from('partner_chains').select('chain_name').eq('id', chainId).single());
 
 // ---------------------------------------------------------------------------
-// 开票申请单（invoice_requests）
-// ---------------------------------------------------------------------------
-
-/** 把申请单状态回滚为待审批（取消审批用；不带 select，data 为 null） */
-export const updateInvoiceRequestStatusToPending = (client: DbCapableClient, requestNumber: string): Promise<QueryResult<null>> =>
-  runQuery<null>(client.from('invoice_requests').update({ status: 'Pending' }).eq('request_number', requestNumber));
-
-// ---------------------------------------------------------------------------
 // 开票申请单明细（invoice_request_details）
 // ---------------------------------------------------------------------------
 

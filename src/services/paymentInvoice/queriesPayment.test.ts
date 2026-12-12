@@ -147,38 +147,6 @@ describe('logistics_records / partner_chains / drivers', () => {
   });
 });
 
-describe('payment_requests', () => {
-  it('approvePaymentRequestStatus：update({ status: Approved }).eq(id, ...)，不带 select', async () => {
-    const { client, calls } = makeClient(null, null);
-    const res = await queries.approvePaymentRequestStatus(client, 'row-1');
-
-    expect(trace(calls)).toEqual(['from(payment_requests)', 'update({"status":"Approved"})', 'eq(id, row-1)']);
-    expect(calls.some((c) => c.method === 'select')).toBe(false);
-    expect(res).toEqual({ data: null, error: null });
-  });
-
-  it('resetPaidPaymentRequestsToPending：update(...).in(request_id, ids).eq(status, Paid)', async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date('2026-12-11T08:00:00.000Z'));
-    try {
-      const ids = ['FK-001', 'FK-002'];
-      const { client, calls } = makeClient(null, null);
-      const res = await queries.resetPaidPaymentRequestsToPending(client, ids);
-
-      expect(trace(calls)).toEqual([
-        'from(payment_requests)',
-        'update({"status":"Pending","updated_at":"2026-12-11T08:00:00.000Z"})',
-        'in(request_id, ["FK-001","FK-002"])',
-        'eq(status, Paid)',
-      ]);
-      expect(calls[2].args[1]).toBe(ids);
-      expect(res).toEqual({ data: null, error: null });
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-});
-
 describe('返回值归一与异常', () => {
   it('error 对象原样返回，data 为 null', async () => {
     const dbError = { message: 'permission denied', code: '42501' };

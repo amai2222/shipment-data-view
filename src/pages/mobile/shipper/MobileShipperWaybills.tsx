@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { useAuth } from '@/contexts/AuthContext';
 import { relaxedSupabase as supabase } from '@/lib/supabase-helpers';
+import { buildIlikeOrFilter } from '@/lib/postgrestFilter';
 import { useToast } from '@/hooks/use-toast';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -95,7 +96,7 @@ export default function MobileShipperWaybills() {
         .range((currentPage - 1) * pageSize, currentPage * pageSize - 1);
 
       if (searchKeyword) {
-        query = query.or(`auto_number.ilike.%${searchKeyword}%,loading_location.ilike.%${searchKeyword}%,unloading_location.ilike.%${searchKeyword}%`);
+        query = query.or(buildIlikeOrFilter(searchKeyword, ['auto_number', 'loading_location', 'unloading_location']));
       }
 
       const { data: waybills, error: waybillsError } = await query;

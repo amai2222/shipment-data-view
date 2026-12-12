@@ -8,6 +8,7 @@ import { relaxedSupabase as supabase } from '@/lib/supabase-helpers';
 import * as paymentApi from '@/services/paymentInvoiceApi';
 import * as invoiceQueries from '@/services/paymentInvoice/queriesInvoice';
 import { collectFilteredInvoiceRequestIds } from '@/services/paymentInvoice/filteredIds';
+import { parseAmountToCents, remainingAmountCents } from '@/services/paymentInvoice/money';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Badge } from '@/components/ui/badge';
@@ -137,6 +138,8 @@ interface VoidAndDeleteInvoiceRequestsResult {
   deleted_requests?: number;
   affected_logistics_records?: number;
   affected_partner_costs?: number;
+  /** 后端跳过的申请单数（已收款等不可删除的） */
+  skipped_count?: number;
 }
 
 interface BatchRollbackApprovalResult {
@@ -568,17 +571,23 @@ export default function InvoiceAudit() {
     }
   };
 
-  // 取消审批（回滚到待审批状态）
-  const handleRollbackApproval = async (requestNumber: string) => {
+  // 取消审批（回滚到待审批状态）：走后端函数，由后端校验权限和状态（仅"已审批待开票"可回退）
+  const handleRollbackApproval = async (requestId: string) => {
     try {
-      setExportingId(requestNumber);
+      setExportingId(requestId);
       
-      // 回滚状态为Pending
-      const { error } = await invoiceQueries.updateInvoiceRequestStatusToPending(supabase, requestNumber);
+      const { data, error } = await paymentApi.batchRollbackInvoiceApproval(supabase, {
+        p_request_ids: [requestId]
+      });
 
       if (error) throw error;
 
-      toast({ title: "审批回滚成功", description: "开票申请已回滚为待审批状态" });
+      const result = data as BatchRollbackApprovalResult;
+      if ((result.rollback_count || 0) > 0) {
+        toast({ title: "审批回滚成功", description: "开票申请已回滚为待审批状态" });
+      } else {
+        toast({ title: "无法取消审批", description: '只有"已审批待开票"状态的开票申请才能取消审批', variant: "destructive" });
+      }
       fetchInvoiceRequests();
     } catch (error) {
       console.error('审批回滚失败:', error);
@@ -1227,13 +1236,15 @@ export default function InvoiceAudit() {
       return;
     }
 
-    // 前端金额校验
+    // 前端金额校验：按"分"做整数比较，避免浮点误差（如 0.3 - 0.1）导致误拦或多收
     const invoiceAmount = selectedReceiptRequest.total_amount || 0;
     const totalReceived = selectedReceiptRequest.total_received_amount || 0;
-    const remainingAmount = invoiceAmount - totalReceived;
-    const receiptAmountNum = parseFloat(receiptAmount);
+    const remainingCents = remainingAmountCents(invoiceAmount, totalReceived);
+    const remainingAmount = remainingCents / 100;
+    const receiptAmountCents = parseAmountToCents(receiptAmount) ?? 0;
+    const receiptAmountNum = receiptAmountCents / 100;
 
-    if (receiptAmountNum > remainingAmount) {
+    if (receiptAmountCents > remainingCents) {
       toast({
         title: "金额错误",
         description: `收款金额超过未收款金额。开票金额：¥${invoiceAmount.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}，已收款：¥${totalReceived.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}，未收款：¥${remainingAmount.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
@@ -1727,11 +1738,20 @@ export default function InvoiceAudit() {
       if (error) throw error;
 
       const result = data as VoidAndDeleteInvoiceRequestsResult;
+      // 后端执行失败时返回 success:false（HTTP 200），不能提示成功
+      if (!result.success) {
+        throw new Error(result.message || '作废操作失败');
+      }
+
       let description = `已永久删除 ${result.deleted_requests || 0} 个开票申请单，${result.affected_logistics_records || 0} 条运单状态已回滚为未开票。`;
       if (skippedCompleted > 0) {
         description += `\n已跳过 ${skippedCompleted} 个已开票的申请单。`;
       }
       
+      // 后端会跳过已收款等不可删除的申请单
+      if ((result.skipped_count || 0) > 0) {
+        description += `\n后端跳过 ${result.skipped_count} 个不可删除的申请单（已收款等）。`;
+      }
       toast({ 
         title: "作废成功", 
         description: description
@@ -2243,8 +2263,8 @@ export default function InvoiceAudit() {
                               </ConfirmDialog>
                             )}
 
-                            {/* 收款按钮 - 橙色主题，支持部分收款 */}
-                            {(req.status === 'Completed' || (req.status === 'Received' && (req.total_received_amount || 0) < (req.total_amount || 0))) && (
+                            {/* 收款按钮 - 橙色主题，支持部分收款；需 finance.receive_payment */}
+                            {hasButtonAccess('finance.receive_payment') && (req.status === 'Completed' || (req.status === 'Received' && (req.total_received_amount || 0) < (req.total_amount || 0))) && (
                               <Button 
                                 variant="default" 
                                 size="sm" 
@@ -2264,8 +2284,8 @@ export default function InvoiceAudit() {
                               </Button>
                             )}
                             
-                            {/* 退款按钮 - 红色主题，只在已收款状态显示 */}
-                            {req.status === 'Received' && (req.total_received_amount || 0) > 0 && (
+                            {/* 退款按钮 - 红色主题，只在已收款状态显示；需 finance.refund_receipt */}
+                            {hasButtonAccess('finance.refund_receipt') && req.status === 'Received' && (req.total_received_amount || 0) > 0 && (
                               <Button 
                                 variant="destructive" 
                                 size="sm" 
@@ -2283,7 +2303,7 @@ export default function InvoiceAudit() {
                             )}
                             
                             {/* 对账按钮 - 蓝色主题，有收款时显示 */}
-                            {((req.status === 'Received' || req.status === 'Completed') && (req.total_received_amount || 0) > 0) && (
+                            {hasButtonAccess('finance.reconcile_receipt') && ((req.status === 'Received' || req.status === 'Completed') && (req.total_received_amount || 0) > 0) && (
                               <Button 
                                 variant="outline" 
                                 size="sm" 
@@ -2300,8 +2320,8 @@ export default function InvoiceAudit() {
                               </Button>
                             )}
                             
-                            {/* 收款记录按钮 - 灰色主题 */}
-                            {(req.total_received_amount || 0) > 0 && (
+                            {/* 收款记录按钮 - 灰色主题；需 finance.view_receipt_records */}
+                            {hasButtonAccess('finance.view_receipt_records') && (req.total_received_amount || 0) > 0 && (
                               <Button 
                                 variant="outline" 
                                 size="sm" 
@@ -2318,9 +2338,12 @@ export default function InvoiceAudit() {
                                       p_page_size: 100
                                     });
                                     if (error) throw error;
-                                    const result = data as { success: boolean; records: ReceiptRecord[] };
+                                    const result = data as { success: boolean; message?: string; records: ReceiptRecord[] };
                                     if (result.success) {
                                       setReceiptRecords(result.records || []);
+                                    } else {
+                                      // 后端（含权限不足）返回 success:false 时不能静默，否则用户以为没有收款记录
+                                      throw new Error(result.message || '加载收款记录失败');
                                     }
                                   } catch (error) {
                                     toast({

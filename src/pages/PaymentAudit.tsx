@@ -99,6 +99,8 @@ interface VoidAndDeletePaymentRequestsResult {
   deleted_requests?: number;
   affected_logistics_records?: number;
   skipped_paid?: number;
+  skipped_merged?: number;
+  skipped_other?: number;
 }
 
 interface BatchRollbackApprovalResult {
@@ -106,7 +108,7 @@ interface BatchRollbackApprovalResult {
   message?: string;
   rollback_count?: number;
   failed_count?: number;
-  not_approved_count?: number;
+  skipped_count?: number;
   failed_requests?: string[];
 }
 
@@ -579,54 +581,6 @@ export default function PaymentAudit() {
     }
   };
 
-  /**
-   * 取消合并付款申请
-   */
-  const handleUnmergePayment = async (request: PaymentRequest) => {
-    if (!request.is_merged_request) {
-      toast({ title: '此申请单不是合并申请单', variant: 'destructive' });
-      return;
-    }
-    
-    if (request.status !== 'Pending') {
-      toast({ title: '只能取消待审核状态的合并申请单', variant: 'destructive' });
-      return;
-    }
-    
-    const confirmed = window.confirm(
-      `确定要取消合并申请单 ${request.request_id} 吗？\n\n` +
-      `此操作将恢复 ${request.merged_count} 个原申请单，删除当前合并申请单。`
-    );
-    
-    if (!confirmed) return;
-    
-    setIsUnmerging(true);
-    try {
-      const { data, error } = await paymentApi.unmergePaymentRequest(supabase, {
-        p_merged_request_id: request.request_id
-      });
-      
-      if (error) throw error;
-      
-      if (!data.success) {
-        toast({ title: '取消合并失败', description: data.message, variant: 'destructive' });
-        return;
-      }
-      
-      toast({ 
-        title: '取消合并成功', 
-        description: `已恢复 ${data.restored_count} 个原申请单`
-      });
-      
-      fetchPaymentRequests();
-      
-    } catch (error) {
-      toast({ title: '取消合并失败', description: error instanceof Error ? error.message : '取消合并失败', variant: 'destructive' });
-    } finally {
-      setIsUnmerging(false);
-    }
-  };
-
   const handleBatchApprove = async () => {
     if (selection.mode === 'none' && selection.selectedIds.size === 0) {
       toast({ title: "提示", description: "请先选择要审批的申请单", variant: "destructive" });
@@ -758,8 +712,8 @@ export default function PaymentAudit() {
       
       // 构建详细的提示信息
       let description = `成功回滚 ${result.rollback_count || 0} 个付款申请`;
-      if (result.not_approved_count && result.not_approved_count > 0) {
-        description += `，跳过 ${result.not_approved_count} 个非已审批状态的申请单`;
+      if (result.skipped_count && result.skipped_count > 0) {
+        description += `，跳过 ${result.skipped_count} 个非已审批状态的申请单`;
           }
       if (result.failed_count && result.failed_count > 0) {
         description += `，失败 ${result.failed_count} 个`;
@@ -1461,36 +1415,6 @@ export default function PaymentAudit() {
     }
   };
 
-  // 付款功能已移除
-
-  const handleCancelPayment = async (e: MouseEvent<HTMLButtonElement>, req: PaymentRequest) => {
-    e.stopPropagation();
-    try {
-      setExportingId(req.id);
-      
-      // 取消付款状态
-      const { data, error } = await paymentApi.voidPaymentForRequest(supabase, {
-        p_request_id: req.request_id,
-        p_cancel_reason: '手动取消付款'
-      });
-
-      if (error) throw error;
-
-      toast({ 
-        title: '取消付款成功', 
-        description: `已取消 ${(data as { waybill_count?: number }).waybill_count || 0} 条运单的付款状态，运单状态回退到"未付款"。` 
-      });
-      
-      // 刷新数据
-      fetchPaymentRequests();
-    } catch (error) {
-      console.error('取消付款操作失败:', error);
-      toast({ title: '取消付款失败', description: error instanceof Error ? error.message : '未知错误', variant: 'destructive' });
-    } finally {
-      setExportingId(null);
-    }
-  };
-
   const handleApproval = async (req: PaymentRequest) => {
     try {
       setExportingId(req.id);
@@ -1842,9 +1766,21 @@ export default function PaymentAudit() {
       if (error) throw error;
 
       const result = data as VoidAndDeletePaymentRequestsResult;
+      // 后端执行失败时返回 success:false（HTTP 200），不能提示成功
+      if (!result.success) {
+        throw new Error(result.message || '作废操作失败');
+      }
+
       let description = `已永久删除 ${result.deleted_requests || 0} 个付款申请单，${result.affected_logistics_records || 0} 条运单状态已回滚为未支付。`;
       if (result.skipped_paid && result.skipped_paid > 0) {
         description += `\n跳过 ${result.skipped_paid} 个已付款的申请单（需要先取消付款才能删除）。`;
+      }
+      // 后端还会跳过已合并和其它状态的申请单
+      if ((result.skipped_merged || 0) > 0) {
+        description += `\n跳过 ${result.skipped_merged} 个已合并的申请单。`;
+      }
+      if ((result.skipped_other || 0) > 0) {
+        description += `\n跳过 ${result.skipped_other} 个其它状态的申请单。`;
       }
 
       toast({ 

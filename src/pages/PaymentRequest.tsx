@@ -747,11 +747,18 @@ export default function PaymentRequest() {
     setIsSaving(true);
     try {
       const allRecordIds = finalPaymentData.all_record_ids;
-      const { error } = await paymentApi.processPaymentApplication(supabase, {
+      const { data, error } = await paymentApi.processPaymentApplication(supabase, {
         p_record_ids: allRecordIds,
       });
 
       if (error) throw error;
+
+      // 后端校验不通过时返回 success:false（HTTP 200），不能当成功提示
+      const saveResult = data as { success?: boolean; message?: string } | null;
+      if (saveResult && saveResult.success === false) {
+        toast({ title: '保存失败', description: saveResult.message || '付款申请未保存', variant: 'destructive' });
+        return;
+      }
 
       toast({
         title: "成功",
@@ -1051,6 +1058,11 @@ export default function PaymentRequest() {
       if (error) throw error;
 
       const result = data as { success: boolean; message?: string; recalculated_partners?: number } | null;
+      // 后端对不满足条件的修改返回 success:false（HTTP 200），不能当成功提示
+      if (result && result.success === false) {
+        toast({ title: '修改失败', description: result.message || '合作链路修改未生效', variant: 'destructive' });
+        return;
+      }
       toast({
         title: "成功",
         description: `合作链路已更新为"${selectedChain.chain_name}"，已重新计算${result?.recalculated_partners || 0}个合作方的成本`

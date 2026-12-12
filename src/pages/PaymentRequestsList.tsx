@@ -19,8 +19,6 @@ import {
   getProjectById,
   getChainNameById,
   getDriverById,
-  approvePaymentRequestStatus,
-  resetPaidPaymentRequestsToPending,
 } from '@/services/paymentInvoice/queriesPayment';
 import { collectFilteredPaymentRequestIds } from '@/services/paymentInvoice/filteredIds';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -423,43 +421,6 @@ export default function PaymentRequestsList() {
       phoneNumber: { title: '批量输入电话号码', placeholder: '每行一个电话号码，或用逗号分隔', description: '支持多行输入或用逗号分隔' }
     };
     return type ? configs[type] : configs.requestId;
-  };
-
-  // 批量操作处理函数
-  const handleBatchApprove = async () => {
-    if (selection.selectedIds.size === 0) {
-      toast({ title: "提示", description: "请先选择要审批的申请单", variant: "destructive" });
-      return;
-    }
-
-    setIsBatchOperating(true);
-    setBatchOperation('approve');
-    
-    try {
-      const selectedRequestIds = Array.from(selection.selectedIds);
-      const { data, error } = await paymentApi.batchApprovePaymentRequests(supabase, {
-        p_request_ids: selectedRequestIds
-      });
-
-      if (error) throw error;
-
-      const result = data as { message: string; failed_count: number };
-      toast({ 
-        title: "批量审批完成", 
-        description: result.message,
-        variant: result.failed_count > 0 ? "destructive" : "default"
-      });
-
-      // 清除选择并刷新数据
-      setSelection({ mode: 'none', selectedIds: new Set() });
-      fetchPaymentRequests();
-    } catch (error) {
-      console.error('批量审批失败:', error);
-      toast({ title: "批量审批失败", description: error instanceof Error ? error.message : '批量审批失败', variant: "destructive" });
-    } finally {
-      setIsBatchOperating(false);
-      setBatchOperation(null);
-    }
   };
 
   const handleBatchPay = async () => {
@@ -1262,30 +1223,6 @@ export default function PaymentRequestsList() {
     }
   };
 
-  const handleApproval = async (e: React.MouseEvent<HTMLButtonElement>, req: PaymentRequest) => {
-    e.stopPropagation();
-    try {
-      setExportingId(req.id);
-      
-      // 更新申请状态为已审批
-      const { error } = await approvePaymentRequestStatus(supabase, req.id);
-      
-      if (error) {
-        console.error('审批失败:', error);
-        toast({ title: "审批失败", description: error.message, variant: "destructive" });
-        return;
-      }
-      
-      toast({ title: "审批成功", description: "付款申请已审批通过" });
-      fetchPaymentRequests();
-    } catch (error) {
-      console.error('审批操作失败:', error);
-      toast({ title: "审批失败", description: "操作失败，请重试", variant: "destructive" });
-    } finally {
-      setExportingId(null);
-    }
-  };
-
   const handleViewDetails = useCallback(async (request: PaymentRequest) => {
     setSelectedRequest(request);
     setIsModalOpen(true);
@@ -1544,7 +1481,7 @@ export default function PaymentRequestsList() {
     });
   }, [requests]);
 
-  // 批量取消付款（回滚付款状态到待审批）
+  // 批量取消付款（已付款的申请单回到"已审批待支付"）
   const handleBatchCancelPayment = async () => {
     setIsCancelling(true);
     try {
@@ -1567,14 +1504,34 @@ export default function PaymentRequestsList() {
         return;
       }
 
-      // 将申请单状态回滚到 Pending（待审批）
-      const { error } = await resetPaidPaymentRequestsToPending(supabase, idsToCancel);
+      // 逐个申请单调后端函数取消付款：申请单回到"已审批待支付"，并同步回滚运单和合作方成本的付款状态。
+      // 后端函数只接收单个申请单号，对非已付款状态的申请单返回 success:false。
+      let succeeded = 0;
+      const skipped: string[] = [];
+      const failed: string[] = [];
+      for (const requestId of idsToCancel) {
+        try {
+          const { data, error } = await paymentApi.cancelPaymentRequest(supabase, { p_request_id: requestId });
+          if (error) throw error;
+          if (data?.success) {
+            succeeded += 1;
+          } else {
+            skipped.push(requestId);
+          }
+        } catch (err) {
+          console.error('取消付款失败:', requestId, err);
+          failed.push(requestId);
+        }
+      }
 
-      if (error) throw error;
-
-      toast({ 
-        title: "取消付款完成", 
-        description: `已将 ${idsToCancel.length} 个付款申请单的状态回滚到"待审批"。`
+      // 按后端实际返回的数量提示
+      const summary = [`取消付款成功 ${succeeded} 个`];
+      if (skipped.length > 0) summary.push(`跳过 ${skipped.length} 个（非已付款状态）`);
+      if (failed.length > 0) summary.push(`失败 ${failed.length} 个`);
+      toast({
+        title: failed.length > 0 ? '部分申请单取消付款失败' : '取消付款完成',
+        description: `${summary.join('，')}。已取消付款的申请单回到"已审批待支付"。`,
+        variant: failed.length > 0 ? 'destructive' : 'default',
       });
       setSelection({ mode: 'none', selectedIds: new Set() });
       fetchPaymentRequests();
@@ -1617,10 +1574,30 @@ export default function PaymentRequestsList() {
       if (error) throw error;
 
       // 构建提示信息
-      const result = data as { deleted_requests: number; affected_logistics_records: number; skipped_paid: number };
-      let description = `已永久删除 ${result.deleted_requests} 个付款申请单，${result.affected_logistics_records} 条运单状态已回滚为未支付。`;
-      if (result.skipped_paid > 0) {
+      const result = (data ?? {}) as {
+        success?: boolean;
+        message?: string;
+        deleted_requests?: number;
+        affected_logistics_records?: number;
+        skipped_paid?: number;
+        skipped_merged?: number;
+        skipped_other?: number;
+      };
+      // 后端执行失败时返回 success:false（HTTP 200），不能提示成功
+      if (!result.success) {
+        throw new Error(result.message || '作废操作失败');
+      }
+
+      let description = `已永久删除 ${result.deleted_requests || 0} 个付款申请单，${result.affected_logistics_records || 0} 条运单状态已回滚为未支付。`;
+      if ((result.skipped_paid || 0) > 0) {
         description += `\n跳过 ${result.skipped_paid} 个已付款的申请单（需要先取消付款才能删除）。`;
+      }
+      // 后端还会跳过已合并和其它状态的申请单
+      if ((result.skipped_merged || 0) > 0) {
+        description += `\n跳过 ${result.skipped_merged} 个已合并的申请单。`;
+      }
+      if ((result.skipped_other || 0) > 0) {
+        description += `\n跳过 ${result.skipped_other} 个其它状态的申请单。`;
       }
 
       toast({ 
@@ -2003,7 +1980,7 @@ export default function PaymentRequestsList() {
                 {/* 批量取消付款按钮 - 橙色 */}
                     <ConfirmDialog
                   title={`确认批量取消付款 ${selectionCount} 张申请单`}
-                  description='此操作将把已付款的申请单状态回滚到"待审批"。请确认操作。'
+                  description='此操作将取消选中申请单的付款：申请单回到"已审批待支付"，相关运单和合作方成本的付款状态同步回退。请确认操作。'
                   onConfirm={handleBatchCancelPayment}
                     >
                   <Button 

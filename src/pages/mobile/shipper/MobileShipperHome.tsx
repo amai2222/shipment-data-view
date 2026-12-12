@@ -292,17 +292,6 @@ export default function MobileShipperHome() {
             <Button
               variant="outline"
               className="w-full justify-between"
-              onClick={() => navigate('/m/shipper/submit-receipt')}
-            >
-              <div className="flex items-center gap-2">
-                <CreditCard className="h-4 w-4 text-blue-500" />
-                <span>提交电子回单</span>
-              </div>
-              <ArrowRight className="h-4 w-4" />
-            </Button>
-            <Button
-              variant="outline"
-              className="w-full justify-between"
               onClick={() => navigate('/m/shipper/waybills')}
             >
               <div className="flex items-center gap-2">
@@ -363,16 +352,9 @@ export default function MobileShipperHome() {
                           ¥{invoice.remaining_amount.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                         </p>
                       </div>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          navigate(`/m/shipper/submit-receipt?requestNumber=${invoice.request_number}`);
-                        }}
-                      >
-                        提交回单
-                      </Button>
+                      <p className="text-xs text-gray-500 text-right">
+                        收款由中科平台财务提交，如需登记收款请联系财务
+                      </p>
                     </div>
                   </div>
                 );

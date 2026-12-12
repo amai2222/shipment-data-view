@@ -12,6 +12,7 @@ import { useToast } from "@/hooks/use-toast";
 import { supabase } from "@/integrations/supabase/client";
 import { PageHeader } from "@/components/PageHeader";
 import { useUnifiedPermissions } from "@/hooks/useUnifiedPermissions";
+import * as paymentApi from "@/services/paymentInvoiceApi";
 import { FileText, Search, Filter, Eye, Edit, RefreshCw, ChevronRight, X, CheckCircle, FileDown, CheckSquare, Square, Trash2, Ban, RotateCcw } from "lucide-react";
 import { format } from "date-fns";
 import { cn } from "@/lib/utils";
@@ -84,10 +85,7 @@ export default function MobileInvoiceRequestManagement() {
   const [requestDetails, setRequestDetails] = useState<InvoiceRequestDetail[]>([]);
   const [isDetailDialogOpen, setIsDetailDialogOpen] = useState(false);
   const [isEditDialogOpen, setIsEditDialogOpen] = useState(false);
-  const [editForm, setEditForm] = useState({
-    status: 'Pending',
-    remarks: ''
-  });
+  const [editRemarks, setEditRemarks] = useState('');
   const [isVoidDialogOpen, setIsVoidDialogOpen] = useState(false);
   const [voidForm, setVoidForm] = useState({
     reason: ''
@@ -275,13 +273,13 @@ export default function MobileInvoiceRequestManagement() {
     }
   };
 
-  // 更新申请单状态
-  const updateRequestStatus = async (requestId: string, status: string, remarks?: string) => {
+  // 更新申请单备注。申请单状态不在这里直接改：审批 / 开票 / 作废走各自的后端函数
+  const updateRequestRemarks = async (requestId: string, remarks: string) => {
+    if (!requestId) return;
     try {
       const { error } = await supabase
         .from('invoice_requests')
         .update({
-          status,
           remarks,
           updated_at: new Date().toISOString()
         } as never)
@@ -291,16 +289,16 @@ export default function MobileInvoiceRequestManagement() {
 
       toast({
         title: "更新成功",
-        description: "申请单状态已更新",
+        description: "申请单备注已更新",
       });
 
       loadInvoiceRequests();
       setIsEditDialogOpen(false);
     } catch (error) {
-      console.error('更新申请单状态失败:', error);
+      console.error('更新申请单备注失败:', error);
       toast({
         title: "更新失败",
-        description: "无法更新申请单状态",
+        description: "无法更新申请单备注",
         variant: "destructive",
       });
     }
@@ -314,13 +312,10 @@ export default function MobileInvoiceRequestManagement() {
     setIsDetailDialogOpen(true);
   };
 
-  // 编辑状态
-  const handleEditStatus = (request: InvoiceRequest) => {
+  // 编辑备注（状态不允许在此直接修改）
+  const handleEditRemarks = (request: InvoiceRequest) => {
     setSelectedRequest(request);
-    setEditForm({
-      status: request.status,
-      remarks: request.remarks || ''
-    });
+    setEditRemarks(request.remarks || '');
     setIsEditDialogOpen(true);
   };
 
@@ -350,72 +345,6 @@ export default function MobileInvoiceRequestManagement() {
       toast({
         title: "作废失败",
         description: error instanceof Error ? error.message : '无法作废申请单',
-        variant: "destructive",
-      });
-    }
-  };
-
-  // 确认开票
-  const approveInvoice = async (requestId: string) => {
-    try {
-      // 1. 更新开票申请单状态
-      const { data: requestData, error: requestError } = await supabase
-        .from('invoice_requests')
-        .update({ 
-          status: 'Approved',
-          updated_at: new Date().toISOString()
-        } as never)
-        .eq('id', requestId);
-
-      if (requestError) throw requestError;
-
-      // 2. 获取开票申请单详情，更新相关运单的开票状态
-      interface InvoiceRequestDetailRow {
-        logistics_record_id: string;
-      }
-      
-      const { data: requestDetails, error: detailsError } = await supabase
-        .from('invoice_request_details')
-        .select('logistics_record_id')
-        .eq('invoice_request_id', requestId);
-
-      if (detailsError) throw detailsError;
-
-      if (requestDetails && requestDetails.length > 0) {
-        // 3. 更新运单记录的开票状态
-        const recordIds = (requestDetails as InvoiceRequestDetailRow[]).map(detail => detail.logistics_record_id);
-        const { error: updateError } = await supabase
-          .from('logistics_records')
-          .update({ 
-            invoice_status: 'Invoiced',
-            invoice_completed_at: new Date().toISOString()
-          } as never)
-          .in('id', recordIds);
-
-        if (updateError) throw updateError;
-
-        // 4. 更新 logistics_partner_costs 表的开票状态
-        const { error: costsError } = await supabase
-          .from('logistics_partner_costs')
-          .update({ 
-            invoice_status: 'Invoiced',
-            invoice_completed_at: new Date().toISOString()
-          } as never)
-          .in('logistics_record_id', recordIds);
-
-        if (costsError) throw costsError;
-      }
-
-      toast({
-        title: "确认成功",
-        description: "开票申请单已确认，相关运单状态已更新",
-      });
-      loadInvoiceRequests();
-    } catch (error) {
-      console.error('确认开票失败:', error);
-      toast({
-        title: "确认失败",
-        description: error.message || '无法确认开票',
         variant: "destructive",
       });
     }
@@ -585,12 +514,6 @@ export default function MobileInvoiceRequestManagement() {
     }
   };
 
-  // 处理作废
-  const handleVoidRequest = (request: InvoiceRequest) => {
-    setSelectedRequest(request);
-    setIsVoidDialogOpen(true);
-  };
-
   // 批量选择相关函数
   const toggleBatchSelectionMode = () => {
     setBatchSelectionMode(!batchSelectionMode);
@@ -619,31 +542,47 @@ export default function MobileInvoiceRequestManagement() {
   // 批量操作函数
   const handleBatchApprove = async () => {
     if (selectedRequests.size === 0) return;
-    
+
+    // 权限检查（与移动端付款申请页同一种写法）
+    if (!hasButtonAccess('finance.approve_payment')) {
+      toast({
+        title: '权限不足',
+        description: '您没有审批开票申请的权限。请联系管理员在权限管理中分配 "finance.approve_payment" 权限。',
+        variant: 'destructive'
+      });
+      return;
+    }
+
     setIsBatchProcessing(true);
     try {
-      const { error } = await supabase
-        .from('invoice_requests')
-        .update({ 
-          status: 'Approved',
-          updated_at: new Date().toISOString()
-        } as never)
-        .in('id', Array.from(selectedRequests));
+      // 走后端批量审批函数：由后端校验权限并同步运单状态，非待审核的申请单会被计入失败
+      const selectedRequestNumbers = invoiceRequests
+        .filter(request => selectedRequests.has(request.id))
+        .map(request => request.request_number);
+
+      const { data, error } = await paymentApi.batchApproveInvoiceRequests(supabase, {
+        p_request_numbers: selectedRequestNumbers
+      });
 
       if (error) throw error;
 
+      // 按后端实际返回的数量提示
+      const result = (data ?? {}) as { success?: boolean; message?: string; success_count?: number; failed_count?: number };
+      const successCount = result.success_count ?? 0;
+      const failedCount = result.failed_count ?? 0;
       toast({
-        title: "批量确认成功",
-        description: `已确认 ${selectedRequests.size} 个开票申请单`,
+        title: failedCount > 0 ? "批量审批部分失败" : "批量审批完成",
+        description: `审批成功 ${successCount} 个，失败 ${failedCount} 个（非待审核状态的申请单不会被审批）。`,
+        variant: failedCount > 0 ? "destructive" : "default",
       });
       
       loadInvoiceRequests();
       setSelectedRequests(new Set());
     } catch (error) {
-      console.error('批量确认失败:', error);
+      console.error('批量审批失败:', error);
       toast({
-        title: "批量确认失败",
-        description: error.message || '无法批量确认开票申请单',
+        title: "批量审批失败",
+        description: error instanceof Error ? error.message : '无法批量审批开票申请单',
         variant: "destructive",
       });
     } finally {
@@ -770,15 +709,28 @@ export default function MobileInvoiceRequestManagement() {
 
       if (error) throw error;
 
-      const result = data as {
-        success: boolean;
+      const result = (data ?? {}) as {
+        success?: boolean;
+        message?: string;
         deleted_requests?: number;
         affected_logistics_records?: number;
+        skipped_count?: number;
       };
+
+      // // 后端执行失败时返回 success:false（HTTP 200），不能提示成功
+      if (!result.success) {
+        throw new Error(result.message || '作废失败');
+      }
+
+      let description = `已永久删除 ${result.deleted_requests || 0} 个开票申请单，${result.affected_logistics_records || 0} 条运单状态已回滚为未开票`;
+      // 后端会跳过已收款等不可删除的申请单
+      if ((result.skipped_count || 0) > 0) {
+        description += `；跳过 ${result.skipped_count} 个不可删除的申请单（已收款等）`;
+      }
       
       toast({
         title: "作废成功",
-        description: `已永久删除 ${result.deleted_requests || 0} 个开票申请单，${result.affected_logistics_records || 0} 条运单状态已回滚为未开票`,
+        description: description,
       });
       
       loadInvoiceRequests();
@@ -936,11 +888,6 @@ export default function MobileInvoiceRequestManagement() {
       setSelectedLogisticsRecordForView(record);
       setIsLogisticsFormDialogOpen(true);
     }
-  };
-
-  // 处理确认开票
-  const handleApproveInvoice = (request: InvoiceRequest) => {
-    approveInvoice(request.id);
   };
 
   // 状态徽章颜色
@@ -1423,35 +1370,21 @@ export default function MobileInvoiceRequestManagement() {
         </DialogContent>
       </Dialog>
 
-      {/* 编辑状态对话框 */}
+      {/* 编辑备注对话框 */}
       <Dialog open={isEditDialogOpen} onOpenChange={setIsEditDialogOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>编辑申请单状态</DialogTitle>
+            <DialogTitle>编辑申请单备注</DialogTitle>
           </DialogHeader>
           
           <div className="space-y-4">
-            <div>
-              <Label htmlFor="status">状态</Label>
-              <Select value={editForm.status} onValueChange={(value) => setEditForm({...editForm, status: value})}>
-                <SelectTrigger>
-                  <SelectValue placeholder="选择状态" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="Pending">待审核</SelectItem>
-                  <SelectItem value="Approved">已审批待开票</SelectItem>
-                  <SelectItem value="Completed">已开票</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            
-            <div>
+<div>
               <Label htmlFor="remarks">备注</Label>
               <Textarea
                 id="remarks"
                 placeholder="请输入备注信息..."
-                value={editForm.remarks}
-                onChange={(e) => setEditForm(prev => ({...prev, remarks: e.target.value}))}
+                value={editRemarks}
+                onChange={(e) => setEditRemarks(e.target.value)}
                 rows={3}
               />
             </div>
@@ -1461,7 +1394,7 @@ export default function MobileInvoiceRequestManagement() {
             <Button variant="outline" onClick={() => setIsEditDialogOpen(false)}>
               取消
             </Button>
-            <Button onClick={() => updateRequestStatus(selectedRequest?.id || '', editForm.status, editForm.remarks)}>
+            <Button onClick={() => updateRequestRemarks(selectedRequest?.id || '', editRemarks)}>
               保存
             </Button>
           </DialogFooter>

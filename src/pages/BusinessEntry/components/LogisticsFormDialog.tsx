@@ -860,12 +860,13 @@ export function LogisticsFormDialog({ isOpen, onClose, editingRecord, projects, 
         }
         
         // 更新平台运单信息（磅单图片已同步到 scale_records 表，不再更新 logistics_records 表的字段）
-        if (externalTrackingNumbers.length > 0 || otherPlatformNames.length > 0) {
+        // 与原记录比较：有变化才更新；清空（变成空数组）同样算变化，必须保存。
+        const trackingChanged = JSON.stringify(externalTrackingNumbers) !== JSON.stringify(editingRecord.external_tracking_numbers || []);
+        const otherPlatformsChanged = JSON.stringify(otherPlatformNames) !== JSON.stringify(editingRecord.other_platform_names || []);
+        if (trackingChanged || otherPlatformsChanged) {
           const updateData: Record<string, unknown> = {};
-          if (externalTrackingNumbers.length > 0 || otherPlatformNames.length > 0) {
-            updateData.external_tracking_numbers = externalTrackingNumbers;
-            updateData.other_platform_names = otherPlatformNames;
-          }
+          if (trackingChanged) updateData.external_tracking_numbers = externalTrackingNumbers;
+          if (otherPlatformsChanged) updateData.other_platform_names = otherPlatformNames;
           
           const { error: updateError } = await supabase
             .from('logistics_records')

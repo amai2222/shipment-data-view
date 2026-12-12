@@ -145,6 +145,8 @@ interface VoidAndDeleteInvoiceRequestsResult {
   deleted_requests?: number;
   affected_logistics_records?: number;
   affected_partner_costs?: number;
+  /** 后端跳过的申请单数（已收款等不可删除的） */
+  skipped_count?: number;
 }
 
 interface BatchRollbackApprovalResult {
@@ -521,17 +523,23 @@ export default function InvoiceAudit() {
     }
   };
 
-  // 取消审批（回滚到待审批状态）
-  const handleRollbackApproval = async (requestNumber: string) => {
+  // 取消审批（回滚到待审批状态）：走后端函数，由后端校验权限和状态（仅"已审批待开票"可回退）
+  const handleRollbackApproval = async (requestId: string) => {
     try {
-      setExportingId(requestNumber);
+      setExportingId(requestId);
       
-      // 回滚状态为Pending
-      const { error } = await invoiceQueries.updateInvoiceRequestStatusToPending(supabase, requestNumber);
+      const { data, error } = await paymentApi.batchRollbackInvoiceApproval(supabase, {
+        p_request_ids: [requestId]
+      });
 
       if (error) throw error;
 
-      toast({ title: "审批回滚成功", description: "开票申请已回滚为待审批状态" });
+      const result = data as BatchRollbackApprovalResult;
+      if ((result.rollback_count || 0) > 0) {
+        toast({ title: "审批回滚成功", description: "开票申请已回滚为待审批状态" });
+      } else {
+        toast({ title: "无法取消审批", description: '只有"已审批待开票"状态的开票申请才能取消审批', variant: "destructive" });
+      }
       fetchInvoiceRequests();
     } catch (error) {
       console.error('审批回滚失败:', error);
@@ -1631,6 +1639,10 @@ export default function InvoiceAudit() {
         description += `\n已跳过 ${skippedCompleted} 个已开票的申请单。`;
       }
       
+      // 后端会跳过已收款等不可删除的申请单
+      if ((result.skipped_count || 0) > 0) {
+        description += `\n后端跳过 ${result.skipped_count} 个不可删除的申请单（已收款等）。`;
+      }
       toast({ 
         title: "作废成功", 
         description: description

@@ -164,9 +164,14 @@ export default function WaybillMaintenance() {
 
       if (error) throw error;
 
+      // 后端在全部运单都被拦截（已付款/已开票或关联未作废申请）时返回 success:false，不能提示删除成功
+      const result = data as { success?: boolean; error?: string; message?: string } | null;
+      if (result && result.success === false) {
+        throw new Error(result.error || '删除运单失败');
+      }
       toast({ 
         title: "删除成功", 
-        description: `已成功删除项目 "${selectedProject}" 下的所有运单记录` 
+        description: result?.message || `已成功删除项目 "${selectedProject}" 下的运单记录` 
       });
 
       // 重新加载运单数量

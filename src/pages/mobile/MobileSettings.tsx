@@ -16,14 +16,12 @@ import {
   Shield,
   Bell,
   Database,
-  HelpCircle,
   LogOut,
   ChevronRight,
   Settings,
   Lock,
   Eye,
   Moon,
-  Globe,
   Download,
   Trash2,
   RefreshCw,
@@ -31,7 +29,6 @@ import {
   FileText,
   History,
   Smartphone,
-  Palette,
   Volume2,
   Wifi,
   Battery,
@@ -255,22 +252,7 @@ export default function MobileSettings() {
             });
           }
         },
-        {
-          id: 'language',
-          title: '语言设置',
-          description: '简体中文',
-          icon: Globe,
-          action: () => navigate('/m/language'),
-          showChevron: true
-        },
-        {
-          id: 'theme',
-          title: '主题样式',
-          description: '自定义界面主题',
-          icon: Palette,
-          action: () => navigate('/m/theme'),
-          showChevron: true
-        }
+
       ]
     },
     {
@@ -372,27 +354,7 @@ export default function MobileSettings() {
         }
       ]
     },
-    {
-      title: '帮助支持',
-      items: [
-        {
-          id: 'help',
-          title: '帮助中心',
-          description: '使用指南和常见问题',
-          icon: HelpCircle,
-          action: () => navigate('/m/help'),
-          showChevron: true
-        },
-        {
-          id: 'about',
-          title: '关于应用',
-          description: '版本信息和更新日志',
-          icon: Smartphone,
-          action: () => navigate('/m/about'),
-          showChevron: true
-        }
-      ]
-    }
+
   ];
 
   // 处理退出登录

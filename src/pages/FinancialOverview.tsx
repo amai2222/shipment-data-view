@@ -7,6 +7,7 @@ import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { relaxedSupabase as supabase } from "@/lib/supabase-helpers";
+import { escapeOrValue } from "@/lib/postgrestFilter";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
 import { Loader2, Banknote, TrendingUp, DollarSign, FileText, AlertCircle, CheckCircle, Clock, ArrowUpRight } from "lucide-react";
 import { PageHeader } from "@/components/PageHeader";
@@ -125,7 +126,7 @@ export default function FinancialOverview() {
         const { data: partner } = await supabase
           .from('partners')
           .select('id')
-          .or(`name.eq.${detailFilter.value},full_name.eq.${detailFilter.value}`)
+          .or(`name.eq.${escapeOrValue(detailFilter.value)},full_name.eq.${escapeOrValue(detailFilter.value)}`)
           .single();
         
         if (partner?.id) {
