@@ -34,4 +34,3 @@
 # 根路径和所有其他路径
 /*
   X-Content-Type-Options: nosniff
-  Cache-Control: no-cache, no-store, must-revalidate

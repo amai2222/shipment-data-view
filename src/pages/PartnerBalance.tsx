@@ -52,6 +52,7 @@ interface BalanceTransaction {
 const TRANSACTION_CATEGORY_LABELS: Record<string, string> = {
   'invoice_receipt': '财务收款',
   'manual_recharge': '手动充值',
+  'adjustment': '余额修正',
   'waybill': '运单应付',
   'service_fee': '服务费',
   'overdue_fee': '逾期费',

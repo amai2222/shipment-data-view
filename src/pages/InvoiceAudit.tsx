@@ -1989,7 +1989,7 @@ export default function InvoiceAudit() {
               <Receipt className="h-5 w-5 text-primary" />
               申请单列表
             </CardTitle>
-            {hasButtonAccess('finance.approve_payment') && selectionCount > 0 && (
+            {hasButtonAccess('finance.approve_invoice') && selectionCount > 0 && (
               <div className="flex items-center gap-2">
                 <span className="text-sm text-muted-foreground font-medium">
                   已选择 {selectionCount} 个申请单
@@ -2049,7 +2049,7 @@ export default function InvoiceAudit() {
                 </ConfirmDialog>
 
                 {/* 一键作废按钮 - 需要审批权限 - 红色 */}
-                {hasButtonAccess('finance.approve_payment') && (
+                {hasButtonAccess('finance.void_invoice') && (
                   <ConfirmDialog
                     title="⚠️ 确认一键作废"
                     description={`确定要作废并删除选中的 ${selectionCount} 个开票申请吗？\n\n⚠️ 此操作将：\n• 永久删除申请单记录\n• 回滚运单状态为未开票\n\n此操作不可逆，请谨慎操作！`}

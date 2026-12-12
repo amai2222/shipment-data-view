@@ -1015,6 +1015,7 @@ export default function MobileInvoiceRequestManagement() {
                 {/* 主要操作按钮组 - 2列布局 */}
                 <div className="grid grid-cols-2 gap-3">
                   {/* 批量审批 - 绿色，渐变背景 */}
+                  {hasButtonAccess('finance.approve_invoice') && (
                   <MobileConfirmDialog
                     trigger={
                       <Button
@@ -1033,8 +1034,10 @@ export default function MobileInvoiceRequestManagement() {
                     onConfirm={handleBatchApprove}
                     disabled={selectedRequests.size === 0 || isBatchProcessing}
                   />
+                  )}
 
                   {/* 批量取消审批 - 橙色，渐变背景 */}
+                  {hasButtonAccess('finance.rollback_invoice_approval') && (
                   <MobileConfirmDialog
                     trigger={
                       <Button
@@ -1053,9 +1056,11 @@ export default function MobileInvoiceRequestManagement() {
                     onConfirm={handleBatchRollbackApproval}
                     disabled={selectedRequests.size === 0 || isBatchProcessing}
                   />
+                  )}
                 </div>
 
                 {/* 次要操作按钮 - 全宽布局 */}
+                {hasButtonAccess('finance.void_invoice') && (
                 <MobileConfirmDialog
                   trigger={
                     <Button
@@ -1074,6 +1079,7 @@ export default function MobileInvoiceRequestManagement() {
                   onConfirm={handleBatchRollback}
                   disabled={selectedRequests.size === 0 || isBatchProcessing}
                 />
+                )}
 
                 {/* 危险操作按钮 - 需要 finance.void_invoice（与后端 void_and_delete_invoice_requests_1126 的校验一致） */}
                 {hasButtonAccess('finance.void_invoice') && (
