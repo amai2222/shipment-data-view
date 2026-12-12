@@ -18,6 +18,7 @@ import { LocationEditDialog } from '@/components/LocationEditDialog';
 import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
+import { normalizeTrackingNumbers, normalizePlatformNames } from "@/lib/externalTracking";
 import { format } from "date-fns";
 import { zhCN } from "date-fns/locale";
 import { formatChinaDateString, convertUTCDateToChinaDate } from "@/utils/dateUtils";
@@ -860,9 +861,9 @@ export function LogisticsFormDialog({ isOpen, onClose, editingRecord, projects, 
         }
         
         // 更新平台运单信息（磅单图片已同步到 scale_records 表，不再更新 logistics_records 表的字段）
-        // 与原记录比较：有变化才更新；清空（变成空数组）同样算变化，必须保存。
-        const trackingChanged = JSON.stringify(externalTrackingNumbers) !== JSON.stringify(editingRecord.external_tracking_numbers || []);
-        const otherPlatformsChanged = JSON.stringify(otherPlatformNames) !== JSON.stringify(editingRecord.other_platform_names || []);
+        // 与原记录比较：两边先归一化成同一种数组形状再比，有变化才更新；清空（变成空数组）同样算变化，必须保存。
+        const trackingChanged = JSON.stringify(normalizeTrackingNumbers(externalTrackingNumbers)) !== JSON.stringify(normalizeTrackingNumbers(editingRecord.external_tracking_numbers));
+        const otherPlatformsChanged = JSON.stringify(normalizePlatformNames(otherPlatformNames)) !== JSON.stringify(normalizePlatformNames(editingRecord.other_platform_names));
         if (trackingChanged || otherPlatformsChanged) {
           const updateData: Record<string, unknown> = {};
           if (trackingChanged) updateData.external_tracking_numbers = externalTrackingNumbers;

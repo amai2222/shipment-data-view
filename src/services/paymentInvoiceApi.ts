@@ -58,6 +58,7 @@ export const PAYMENT_INVOICE_RPC = {
   batchApproveInvoiceRequests: 'batch_approve_invoice_requests_1126',
   batchRollbackInvoiceApproval: 'batch_rollback_invoice_approval_1126',
   approveInvoiceRequest: 'approve_invoice_request_v2_1126',
+  updateInvoiceRequestStatus: 'update_invoice_request_status_1126',
   voidInvoiceRequest: 'void_invoice_request_1126',
   voidAndDeleteInvoiceRequests: 'void_and_delete_invoice_requests_1126',
   mergeInvoiceRequests: 'merge_invoice_requests',
@@ -199,6 +200,14 @@ export const batchRollbackInvoiceApproval = (client: RpcCapableClient, args: Rec
 
 export const approveInvoiceRequest = (client: RpcCapableClient, args: Record<string, unknown>) =>
   callRpc(client, PAYMENT_INVOICE_RPC.approveInvoiceRequest, args);
+
+/**
+ * 更新开票申请单的状态 / 备注。线上 invoice_requests 表不开放直接 UPDATE，
+ * 状态和权限校验都在后端函数里做；返回 { success, message }，success 为 false 时用 message 提示失败。
+ * 参数：p_request_id（申请单 id）、p_status（只改备注时传申请单当前状态）、p_remarks（备注为空时传 null）。
+ */
+export const updateInvoiceRequestStatus = (client: RpcCapableClient, args: Record<string, unknown>) =>
+  callRpc<{ success: boolean; message?: string }>(client, PAYMENT_INVOICE_RPC.updateInvoiceRequestStatus, args);
 
 export const voidInvoiceRequest = (client: RpcCapableClient, args: Record<string, unknown>) =>
   callRpc(client, PAYMENT_INVOICE_RPC.voidInvoiceRequest, args);

@@ -276,9 +276,13 @@ export default function DeleteWaybills({ onDeleteSuccess }: DeleteWaybillsProps)
 
       if (data && data.success) {
         setDeleteResult(data);
+        const skippedCount = Number(data.skipped_count) || 0;
         toast({ 
           title: "删除成功", 
-          description: `已成功删除 ${data.deleted_logistics_count || 0} 条运单记录和 ${data.deleted_costs_count || 0} 条成本记录`, 
+          // 有跳过时用后端返回的 message（里面带"删除 N 条；跳过 M 条"和被跳过的原因），没有跳过时用删除数量
+          description: skippedCount > 0
+            ? data.message || `已成功删除 ${data.deleted_logistics_count || 0} 条运单记录，跳过 ${skippedCount} 条已付款/已开票或关联未作废申请的运单`
+            : `已成功删除 ${data.deleted_logistics_count || 0} 条运单记录和 ${data.deleted_costs_count || 0} 条成本记录`, 
           variant: "default" 
         });
         

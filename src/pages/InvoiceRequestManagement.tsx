@@ -12,6 +12,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import { supabase } from "@/integrations/supabase/client";
 import * as paymentApi from '@/services/paymentInvoiceApi';
+import { useUnifiedPermissions } from '@/hooks/useUnifiedPermissions';
 import { PageHeader } from "@/components/PageHeader";
 import { FileText, Search, Filter, Eye, Edit, Download, RefreshCw, X, CheckCircle, FileDown, CheckSquare, Square, Trash2, Ban, CalendarIcon, Building, Users, RotateCcw, Copy, Receipt } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -100,6 +101,8 @@ interface InvoiceRequest {
   voided_by?: string;
   void_reason?: string;
   is_merged?: boolean;
+  /** 是否为合并单本身（运单已归属它）；列表接口返回的原始字段名 */
+  is_merged_request?: boolean | null;
   merged_into_id?: string;
   merged_at?: string;
   merged_by?: string;
@@ -196,6 +199,7 @@ export default function InvoiceRequestManagement() {
   const [totalPages, setTotalPages] = useState(0);
   
   const { toast } = useToast();
+  const { hasButtonAccess } = useUnifiedPermissions();
 
   // 筛选器处理函数
   const handleFilterChange = (key: string, value: string | Date | null) => {
@@ -390,18 +394,24 @@ export default function InvoiceRequestManagement() {
     }
   };
 
-  // 更新申请单状态
+  // 更新申请单状态（含备注）。走后端函数：线上 invoice_requests 表不开放直接 UPDATE，
+  // 状态是否允许修改、有没有权限都由后端函数校验。
   const updateRequestStatus = async (requestId: string, status: string, remarks?: string) => {
     try {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const { error } = await (supabase.from('invoice_requests') as any).update({
-          status,
-          remarks,
-          updated_at: new Date().toISOString()
-        })
-        .eq('id', requestId);
+      const { data, error } = await paymentApi.updateInvoiceRequestStatus(supabase, {
+        p_request_id: requestId,
+        p_status: status,
+        // p_remarks 为 null 表示"不改备注"（后端语义），传空字符串 '' 才是清空备注
+        p_remarks: remarks ?? null,
+      });
 
       if (error) throw error;
+
+      const result = (data ?? {}) as { success?: boolean; message?: string };
+      // 后端校验不通过时返回 success:false（HTTP 200），不能当成功提示
+      if (!result.success) {
+        throw new Error(result.message || '更新申请单状态失败');
+      }
 
       toast({
         title: "更新成功",
@@ -414,7 +424,7 @@ export default function InvoiceRequestManagement() {
       console.error('更新申请单状态失败:', error);
       toast({
         title: "更新失败",
-        description: "无法更新申请单状态",
+        description: error instanceof Error ? error.message : '无法更新申请单状态',
         variant: "destructive",
       });
     }
@@ -649,14 +659,18 @@ export default function InvoiceRequestManagement() {
       const selectedIds = Array.from(selection.selectedIds);
       const selectedReqs = invoiceRequests.filter(r => selectedIds.includes(r.id));
       
-      // 只处理待审核和已审批待开票状态的申请单
-      const voidableReqs = selectedReqs.filter(r => ['Pending', 'Approved'].includes(r.status));
+      // 只处理待审核和已审批待开票状态的申请单；合并单本身不能作废（后端遇到会整批中止），先排除并计数
+      const voidableStatusReqs = selectedReqs.filter(r => ['Pending', 'Approved'].includes(r.status));
+      const voidableReqs = voidableStatusReqs.filter(r => !r.is_merged_request);
+      const skippedMerged = voidableStatusReqs.length - voidableReqs.length;
       const skippedCompleted = selectedReqs.filter(r => r.status === 'Completed').length;
       
       if (voidableReqs.length === 0) {
         toast({
           title: "提示",
-          description: skippedCompleted > 0
+          description: skippedMerged > 0
+            ? `没有可作废的申请单：已跳过 ${skippedMerged} 个合并单（合并单需要先取消合并才能作废）${skippedCompleted > 0 ? `、${skippedCompleted} 个已开票的申请单` : ""}。`
+            : skippedCompleted > 0
             ? `已跳过 ${skippedCompleted} 个已开票的申请单（已开票的申请单需要先取消开票才能作废）。`
             : "没有选择任何可作废的申请单（仅\"待审核\"和\"已审批待开票\"状态可作废）。",
         });
@@ -685,6 +699,9 @@ export default function InvoiceRequestManagement() {
         if (skippedCompleted > 0) {
           description += `\n已跳过 ${skippedCompleted} 个已开票的申请单。`;
         }
+        if (skippedMerged > 0) {
+          description += `\n已跳过 ${skippedMerged} 个合并单（合并单需要先取消合并才能作废）。`;
+        }
         // 后端会跳过已收款等不可删除的申请单
         if ((result.skipped_count || 0) > 0) {
           description += `\n后端跳过 ${result.skipped_count} 个不可删除的申请单（已收款等）。`;
@@ -695,7 +712,7 @@ export default function InvoiceRequestManagement() {
           description: description,
         });
       } else {
-        // // 后端执行失败时返回 success:false（HTTP 200），不能提示成功
+        // 后端执行失败时返回 success:false（HTTP 200），不能提示成功
         toast({
           title: "作废失败",
           description: result?.message || '没有申请单被删除（可能已收款或状态已变化），请刷新后重试',
@@ -1514,9 +1531,15 @@ export default function InvoiceRequestManagement() {
   ], []);
 
   // ✅ 批量操作配置
-  const bulkActions: BulkAction[] = useMemo(() => [
+  const bulkActions: BulkAction[] = useMemo(() => {
+    // 每个批量操作标注权限键，与后端函数内的校验一致；没有对应权限的按钮不显示
+    //   批量开票 → batch_complete_invoice_requests_1126：finance.complete_invoice
+    //   批量取消审批 → batch_rollback_invoice_approval_1126：finance.rollback_invoice_approval
+    //   一键作废 → void_and_delete_invoice_requests_1126：finance.void_invoice
+    const actions: Array<BulkAction & { requiredPermission: string }> = [
     {
       key: 'invoice',
+      requiredPermission: 'finance.complete_invoice',
       label: '批量开票',
       icon: <CheckCircle className="mr-2 h-4 w-4" />,
       variant: 'default',
@@ -1528,6 +1551,7 @@ export default function InvoiceRequestManagement() {
     },
     {
       key: 'cancel-invoice',
+      requiredPermission: 'finance.rollback_invoice_approval',
       label: '批量取消审批',
       icon: <RotateCcw className="mr-2 h-4 w-4" />,
       variant: 'default',
@@ -1539,6 +1563,7 @@ export default function InvoiceRequestManagement() {
     },
     {
       key: 'void',
+      requiredPermission: 'finance.void_invoice',
       label: '一键作废',
       icon: <Trash2 className="mr-2 h-4 w-4" />,
       variant: 'destructive',
@@ -1547,8 +1572,10 @@ export default function InvoiceRequestManagement() {
       confirmDescription: '⚠️ 此操作将：\n- 永久删除申请单记录\n- 回滚运单状态为未开票\n\n此操作不可逆，请谨慎操作！',
       onClick: handleBatchVoid
     }
+    ];
+    return actions.filter((action) => hasButtonAccess(action.requiredPermission));
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  ], [selectionCount]);
+  }, [selectionCount, hasButtonAccess]);
 
   // 过滤后的申请单列表（使用分组排序后的数据）
   // 筛选逻辑已在loadInvoiceRequests中处理，使用groupedRequests实现状态分组
@@ -2011,13 +2038,14 @@ export default function InvoiceRequestManagement() {
                               confirmDescription: `确定要查看申请单 ${request.request_number} 的详细信息吗？`,
                               onClick: () => viewInvoiceRequestForm(request)
                             },
-                            {
+                            // 只有具备审批开票权限的账号（管理员始终可见）才能修改申请单状态
+                            ...(hasButtonAccess('finance.approve_invoice') ? [{
                               label: '编辑',
                               icon: <Edit className="mr-2 h-4 w-4" />,
                               variant: 'outline',
                               className: 'border-orange-300 text-orange-700 hover:bg-orange-50 transition-all duration-200',
                               onClick: () => handleEditStatus(request)
-                            },
+                            }] : []),
                             ...(request.status === 'Approved' ? [{
                               label: '开票',
                               icon: <CheckCircle className="mr-2 h-4 w-4" />,

@@ -52,6 +52,8 @@ interface InvoiceRequest {
   voided_by?: string;
   void_reason?: string;
   is_merged?: boolean;
+  /** 是否为合并单本身（运单已归属它）；表里的原始字段名 */
+  is_merged_request?: boolean | null;
   merged_into_id?: string;
   merged_at?: string;
   merged_by?: string;
@@ -273,19 +275,26 @@ export default function MobileInvoiceRequestManagement() {
     }
   };
 
-  // 更新申请单备注。申请单状态不在这里直接改：审批 / 开票 / 作废走各自的后端函数
+  // 更新申请单备注。走后端函数（线上 invoice_requests 表不开放直接 UPDATE），只改备注时 p_status 传申请单当前状态；
+  // 审批 / 开票 / 作废走各自的后端函数。
   const updateRequestRemarks = async (requestId: string, remarks: string) => {
-    if (!requestId) return;
+    const currentStatus = selectedRequest?.status;
+    if (!requestId || !currentStatus) return;
     try {
-      const { error } = await supabase
-        .from('invoice_requests')
-        .update({
-          remarks,
-          updated_at: new Date().toISOString()
-        } as never)
-        .eq('id', requestId);
+      const { data, error } = await paymentApi.updateInvoiceRequestStatus(supabase, {
+        p_request_id: requestId,
+        p_status: currentStatus,
+        // p_remarks 为 null 表示"不改备注"（后端语义），传空字符串 '' 才是清空备注
+        p_remarks: remarks ?? null,
+      });
 
       if (error) throw error;
+
+      const result = (data ?? {}) as { success?: boolean; message?: string };
+      // 后端校验不通过时返回 success:false（HTTP 200），不能当成功提示
+      if (!result.success) {
+        throw new Error(result.message || '更新申请单备注失败');
+      }
 
       toast({
         title: "更新成功",
@@ -298,7 +307,7 @@ export default function MobileInvoiceRequestManagement() {
       console.error('更新申请单备注失败:', error);
       toast({
         title: "更新失败",
-        description: "无法更新申请单备注",
+        description: error instanceof Error ? error.message : '无法更新申请单备注',
         variant: "destructive",
       });
     }
@@ -543,11 +552,11 @@ export default function MobileInvoiceRequestManagement() {
   const handleBatchApprove = async () => {
     if (selectedRequests.size === 0) return;
 
-    // 权限检查（与移动端付款申请页同一种写法）
-    if (!hasButtonAccess('finance.approve_payment')) {
+    // 权限检查：权限键与后端 batch_approve_invoice_requests_1126 内的校验一致
+    if (!hasButtonAccess('finance.approve_invoice')) {
       toast({
         title: '权限不足',
-        description: '您没有审批开票申请的权限。请联系管理员在权限管理中分配 "finance.approve_payment" 权限。',
+        description: '您没有审批开票申请的权限。请联系管理员在权限管理中分配 "finance.approve_invoice" 权限。',
         variant: 'destructive'
       });
       return;
@@ -701,8 +710,19 @@ export default function MobileInvoiceRequestManagement() {
     
     setIsBatchProcessing(true);
     try {
-      const selectedIds = Array.from(selectedRequests);
-      
+      // 合并单本身不能作废（后端遇到会整批中止），先排除并计数
+      const voidableReqs = invoiceRequests.filter(request => selectedRequests.has(request.id) && !request.is_merged_request);
+      const skippedMerged = selectedRequests.size - voidableReqs.length;
+      const selectedIds = voidableReqs.map(request => request.id);
+      if (selectedIds.length === 0) {
+        toast({
+          title: "提示",
+          description: "选中的都是合并单，合并单需要先取消合并才能作废。",
+        });
+        setIsBatchProcessing(false);
+        return;
+      }
+
       const { data, error } = await supabase.rpc('void_and_delete_invoice_requests_1126', {
         p_request_ids: selectedIds
       });
@@ -717,7 +737,7 @@ export default function MobileInvoiceRequestManagement() {
         skipped_count?: number;
       };
 
-      // // 后端执行失败时返回 success:false（HTTP 200），不能提示成功
+      // 后端执行失败时返回 success:false（HTTP 200），不能提示成功
       if (!result.success) {
         throw new Error(result.message || '作废失败');
       }
@@ -726,6 +746,9 @@ export default function MobileInvoiceRequestManagement() {
       // 后端会跳过已收款等不可删除的申请单
       if ((result.skipped_count || 0) > 0) {
         description += `；跳过 ${result.skipped_count} 个不可删除的申请单（已收款等）`;
+      }
+      if (skippedMerged > 0) {
+        description += `；跳过 ${skippedMerged} 个合并单（合并单需要先取消合并才能作废）`;
       }
       
       toast({
@@ -1052,8 +1075,8 @@ export default function MobileInvoiceRequestManagement() {
                   disabled={selectedRequests.size === 0 || isBatchProcessing}
                 />
 
-                {/* 危险操作按钮 - 需要审批权限 */}
-                {hasButtonAccess('finance.approve_payment') && (
+                {/* 危险操作按钮 - 需要 finance.void_invoice（与后端 void_and_delete_invoice_requests_1126 的校验一致） */}
+                {hasButtonAccess('finance.void_invoice') && (
                   <MobileConfirmDialog
                     trigger={
                       <Button
@@ -1232,7 +1255,7 @@ export default function MobileInvoiceRequestManagement() {
                 </div>
                 
                 {/* 操作按钮区 */}
-                {!batchSelectionMode && !request.is_voided && !request.is_merged && (
+                {!batchSelectionMode && !request.is_voided && !request.is_merged_request && (
                   <div className="grid grid-cols-2 gap-2">
                     <Button
                       variant="outline"

@@ -63,6 +63,7 @@ interface InvoiceRequest {
   record_count: number;
   total_amount?: number; // 开票金额
   total_received_amount?: number;  // 累计收款金额（支持部分收款）
+  is_merged_request?: boolean | null;  // 是否为合并单本身（运单已归属它）
   remaining_amount?: number;  // 未收款金额
   payment_due_date?: string;  // 收款期限
   overdue_days?: number;  // 逾期天数
@@ -89,6 +90,7 @@ interface InvoiceRequestRaw {
   record_count: number;
   total_amount?: number;
   total_received_amount?: number;  // 累计收款金额（支持部分收款）
+  is_merged_request?: boolean | null;  // 是否为合并单本身（运单已归属它）
   remaining_amount?: number;  // 未收款金额
   payment_due_date?: string;  // 收款期限
   overdue_days?: number;  // 逾期天数
@@ -347,6 +349,7 @@ export default function InvoiceAudit() {
         loading_date_range: item.loading_date_range,      // ✅ 新增字段
         total_payable_cost: item.total_payable_cost,       // ✅ 新增字段
         total_received_amount: item.total_received_amount || 0,  // 累计收款金额
+        is_merged_request: item.is_merged_request,
         payment_due_date: item.payment_due_date,  // 收款期限
         overdue_days: item.overdue_days,  // 逾期天数
         reconciliation_status: item.reconciliation_status,  // 对账状态
@@ -370,6 +373,7 @@ export default function InvoiceAudit() {
         loading_date_range: item.loading_date_range,      // ✅ 新增字段
         total_payable_cost: item.total_payable_cost,       // ✅ 新增字段
         total_received_amount: item.total_received_amount || 0,  // 累计收款金额
+        is_merged_request: item.is_merged_request,
         payment_due_date: item.payment_due_date,  // 收款期限
         overdue_days: item.overdue_days,  // 逾期天数
         reconciliation_status: item.reconciliation_status,  // 对账状态
@@ -1701,11 +1705,14 @@ export default function InvoiceAudit() {
     try {
       let idsToDelete: string[] = [];
       let skippedCompleted = 0;
+      let skippedMerged = 0;
       
       if (selection.mode === 'all_filtered') {
         // 只选择待审核和已审批待开票；按列表当前筛选条件取全部页，不作用到筛选结果之外
         const { ids, error: fetchError } = await collectFilteredInvoiceRequestIds(supabase, buildListFilterArgs(), {
           statuses: ['Pending', 'Approved'],
+          // 合并单本身不能作废（后端遇到会整批中止），先排除
+          excludeMergedRequests: true,
         });
         if (fetchError) throw fetchError;
         idsToDelete = ids;
@@ -1713,16 +1720,18 @@ export default function InvoiceAudit() {
         const selectedReqs = pickKnownRows(selection.selectedIds);
         // 统计跳过的已开票申请单
         skippedCompleted = selectedReqs.filter(r => r.status === 'Completed').length;
-        // 只作废待审核和已审批待开票状态的
-        idsToDelete = selectedReqs
-          .filter(r => ['Pending', 'Approved'].includes(r.status))
-          .map(r => r.id);
+        // 只作废待审核和已审批待开票状态的；合并单本身不能作废（后端遇到会整批中止）
+        const voidableReqs = selectedReqs.filter(r => ['Pending', 'Approved'].includes(r.status));
+        skippedMerged = voidableReqs.filter(r => r.is_merged_request).length;
+        idsToDelete = voidableReqs.filter(r => !r.is_merged_request).map(r => r.id);
       }
 
       if (idsToDelete.length === 0) {
         toast({ 
           title: "提示", 
-          description: skippedCompleted > 0 
+          description: skippedMerged > 0
+            ? `没有可作废的申请单：已跳过 ${skippedMerged} 个合并单（合并单需要先取消合并才能作废）${skippedCompleted > 0 ? `、${skippedCompleted} 个已开票的申请单` : ""}。`
+            : skippedCompleted > 0 
             ? `已跳过 ${skippedCompleted} 个已开票的申请单（已开票的申请单需要先取消开票才能作废）。` 
             : "没有选择任何可作废的申请单（仅\"待审核\"和\"已审批待开票\"状态可作废）。" 
         });
@@ -1746,6 +1755,9 @@ export default function InvoiceAudit() {
       let description = `已永久删除 ${result.deleted_requests || 0} 个开票申请单，${result.affected_logistics_records || 0} 条运单状态已回滚为未开票。`;
       if (skippedCompleted > 0) {
         description += `\n已跳过 ${skippedCompleted} 个已开票的申请单。`;
+      }
+      if (skippedMerged > 0) {
+        description += `\n已跳过 ${skippedMerged} 个合并单（合并单需要先取消合并才能作废）。`;
       }
       
       // 后端会跳过已收款等不可删除的申请单

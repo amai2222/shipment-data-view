@@ -18,6 +18,8 @@ export interface FilteredRow {
   request_id?: string | null;
   request_number?: string | null;
   status?: string | null;
+  /** 开票申请：是否为合并单本身（运单已归属它） */
+  is_merged_request?: boolean | null;
   partner_id?: string | null;
 }
 
@@ -26,6 +28,8 @@ export interface CollectOptions {
   statuses: string[];
   /** 取哪个字段作为返回值：付款申请默认 request_id，开票申请默认 id；批量审批开票申请需要 request_number */
   key?: 'request_id' | 'id' | 'request_number';
+  /** 开票申请作废时用：合并单本身不能作废，后端遇到会整批中止，这里提前排除（默认不排除） */
+  excludeMergedRequests?: boolean;
 }
 
 /** partnerIds：取到的申请单涉及的合作方 id（去重），合并申请时用来校验是否同一合作方 */
@@ -43,6 +47,7 @@ async function collect(fetchPage: PageFetcher, options: CollectOptions): Promise
     if (error) return { ids: [], partnerIds: [], error };
     for (const row of rows) {
       if (options.statuses.length > 0 && !options.statuses.includes(row.status || '')) continue;
+      if (options.excludeMergedRequests && row.is_merged_request) continue;
       const id = options.key ? row[options.key] : (row.request_id || row.id);
       if (id) ids.add(id);
       if (row.partner_id) partnerIds.add(row.partner_id);

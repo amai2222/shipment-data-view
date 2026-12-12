@@ -98,6 +98,28 @@ describe('collectFilteredInvoiceRequestIds', () => {
     expect(result.ids).toHaveLength(249);
   });
 
+  it('excludeMergedRequests：排除合并单本身（后端遇到合并单会整批中止）', async () => {
+    rpc.mockResolvedValueOnce({
+      data: { records: [{ id: 'id-1', status: 'Pending' }, { id: 'id-2', status: 'Pending', is_merged_request: true }, { id: 'id-3', status: 'Pending', is_merged_request: false }] },
+      error: null,
+    });
+
+    const result = await collectFilteredInvoiceRequestIds(client, {}, { statuses: ['Pending', 'Approved'], excludeMergedRequests: true });
+
+    expect(result.ids).toEqual(['id-1', 'id-3']);
+  });
+
+  it('不传 excludeMergedRequests 时保留合并单（批量审批、合并等场景不受影响）', async () => {
+    rpc.mockResolvedValueOnce({
+      data: { records: [{ id: 'id-1', status: 'Pending' }, { id: 'id-2', status: 'Pending', is_merged_request: true }, { id: 'id-3', status: 'Pending', is_merged_request: false }] },
+      error: null,
+    });
+
+    const result = await collectFilteredInvoiceRequestIds(client, {}, { statuses: ['Pending', 'Approved'] });
+
+    expect(result.ids).toEqual(['id-1', 'id-2', 'id-3']);
+  });
+
   it('records 缺失时按空页处理', async () => {
     rpc.mockResolvedValue({ data: { records: null }, error: null });
 

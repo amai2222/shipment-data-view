@@ -40,6 +40,7 @@ const RPC_WITH_ARGS = {
   batchApproveInvoiceRequests: 'batch_approve_invoice_requests_1126',
   batchRollbackInvoiceApproval: 'batch_rollback_invoice_approval_1126',
   approveInvoiceRequest: 'approve_invoice_request_v2_1126',
+  updateInvoiceRequestStatus: 'update_invoice_request_status_1126',
   voidInvoiceRequest: 'void_invoice_request_1126',
   voidAndDeleteInvoiceRequests: 'void_and_delete_invoice_requests_1126',
   mergeInvoiceRequests: 'merge_invoice_requests',
