@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { relaxedSupabase as supabase } from '@/lib/supabase-helpers';
 import { useAuth } from '@/contexts/AuthContext';
+import { LEGACY_ENTRY_ORIGIN, claimWorkWechatAutoStart, clearWorkWechatAutoStart } from '@/lib/entryHandoffRuntime';
 import { toast } from 'sonner';
 
 declare global {
@@ -54,6 +55,14 @@ export function WorkWechatAuth({ onSuccess }: WorkWechatAuthProps) {
       const code = new URLSearchParams(window.location.search).get('code');
       
       if (!code) {
+        // 备用入口构建：企业微信回调域名只登记在主入口，去主入口完成授权。
+        // return_to 告诉主入口登录后把凭证交回本入口（主入口只接受白名单内的地址）
+        if (LEGACY_ENTRY_ORIGIN) {
+          const returnUrl = `${LEGACY_ENTRY_ORIGIN}/auth?source=work_wechat&return_to=${encodeURIComponent(window.location.origin)}`;
+          window.location.href = returnUrl;
+          return;
+        }
+
         // 重定向到企业微信授权页面
         const redirectUri = encodeURIComponent(window.location.origin + '/auth?source=work_wechat');
         const authUrl = `https://open.weixin.qq.com/connect/oauth2/authorize?appid=${corpId}&redirect_uri=${redirectUri}&response_type=code&scope=snsapi_base&agentid=${agentId}&state=AUTH#wechat_redirect`;
@@ -155,7 +164,25 @@ export function WorkWechatAuth({ onSuccess }: WorkWechatAuthProps) {
     if (code && source === 'work_wechat' && !user) {
       // 在调用前设置标志位，表示处理已开始
       isProcessingAuth.current = true;
+      // 企业微信已经带着授权码回来，解除"刚自动发起过"的标记
+      clearWorkWechatAutoStart();
       handleWorkWechatAuth();
+      return;
+    }
+
+    // 从 /auth?source=work_wechat 进来且没有授权码：自动发起企业微信授权。
+    // 60 秒内刚发起过、或企业微信返回错误/被拒绝时不再自动发起（否则会和企业微信之间来回跳），
+    // 停在登录页由用户手动点击。
+    if (source === 'work_wechat' && !code) {
+      const decision = claimWorkWechatAutoStart();
+      if (decision === 'start') {
+        isProcessingAuth.current = true;
+        handleWorkWechatAuth();
+      } else if (decision === 'recent') {
+        toast.info('未完成企业微信授权，如需继续请点击下方按钮');
+      } else if (decision === 'error') {
+        toast.error('企业微信授权未完成，请点击下方按钮重试');
+      }
     }
   }, []);
 

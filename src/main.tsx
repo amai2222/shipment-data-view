@@ -3,6 +3,7 @@ import App from './App.tsx'
 import './index.css'
 import { setupResourceLoadMonitor } from './utils/resourceLoader'
 import { tryRecoverFromChunkError, markAppLoadedOk } from './utils/chunkRecovery'
+import { consumeEntryHandoff } from './lib/entryHandoffRuntime'
 
 // ✅ 启动资源加载监控（自动记录错误到数据库）
 setupResourceLoadMonitor();
@@ -123,7 +124,14 @@ window.addEventListener('unhandledrejection', (event) => {
   console.error('Unhandled promise rejection:', event.reason);
 });
 
-createRoot(document.getElementById("root")!).render(<App />);
+function renderApp() {
+  createRoot(document.getElementById("root")!).render(<App />);
 
-// 启动成功后清空 chunk 重试计数，保证下次真出问题时还有自动恢复额度
-markAppLoadedOk();
+  // 启动成功后清空 chunk 重试计数，保证下次真出问题时还有自动恢复额度
+  markAppLoadedOk();
+}
+
+// 登录凭证跨入口交接：带着 #handoff= 进来时，先写入会话并去掉 hash，再挂载应用
+// （挂载后再处理的话登录页会先闪一下，React Router 也已经按 /auth 初始化）。
+// 没有 #handoff= 时立即挂载，不影响正常启动。
+consumeEntryHandoff().then(renderApp, renderApp);

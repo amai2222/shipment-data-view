@@ -5,6 +5,7 @@ import { createContext, useContext, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { User, Session } from '@supabase/supabase-js';
 import { relaxedSupabase as supabase } from '@/lib/supabase-helpers';
+import { handoffSession, clearEntryHandoffStay } from '@/lib/entryHandoffRuntime';
 // import { useToast } from '@/hooks/use-toast'; // 暂时注释，等Lovable应用新的package.json配置
 // import { useNavigate } from 'react-router-dom';
 // import { isMobile } from '@/utils/device';
@@ -122,6 +123,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
       (event, session) => {
         console.log('🔐 认证状态变更:', event, session ? '有session' : '无session');
+
+        // 拿到已登录的 session 后按需把凭证交接到另一个入口（主入口默认没有交接目标，什么都不发生）：
+        //   - 企业微信登录是从备用入口过来的：交回备用入口
+        //   - 构建时配置了 VITE_FAST_ENTRY_ORIGIN：交接到该入口（URL 带 ?stay=1 时留在本入口）
+        // 同一个页面最多交接一次，token 刷新（TOKEN_REFRESHED）不会重复触发。
+        if (session) {
+          handoffSession(session);
+        }
         
         setSession(session);
         const currentUser = session?.user ?? null;
@@ -455,6 +464,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signOut = async () => {
     try {
+      // 0. 清除"留在本入口"标记，下次登录重新按 URL 是否带 ?stay=1 决定去留
+      clearEntryHandoffStay();
+
       // 1. 先清除本地状态
       setUser(null);
       setProfile(null);

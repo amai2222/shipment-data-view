@@ -11,6 +11,7 @@ import { Loader2, User, Lock, Truck, AlertCircle } from 'lucide-react';
 import { WorkWechatAuth } from '@/components/WorkWechatAuth';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { isMobile } from '@/utils/device';
+import { FAST_ENTRY_ORIGIN } from '@/lib/entryHandoffRuntime';
 
 export default function Auth() {
   const [usernameOrEmail, setUsernameOrEmail] = useState('');
@@ -19,6 +20,8 @@ export default function Auth() {
   const [isLoading, setIsLoading] = useState(false);
   const { user, profile, signIn } = useAuth();
   const location = useLocation();
+  // 从企业微信授权相关的地址进来（?source=work_wechat）时默认打开企业微信页签，授权回调才会被处理
+  const isWorkWechatSource = new URLSearchParams(location.search).get('source') === 'work_wechat';
 
   // 检测是否在企业微信环境中
   const isInWorkWechat = () => {
@@ -145,7 +148,7 @@ export default function Auth() {
           <p className="text-gray-600 mt-2">请选择登录方式</p>
         </div>
 
-        <Tabs defaultValue={isInWorkWechat() ? "wechat" : "password"} className="w-full">
+        <Tabs defaultValue={isInWorkWechat() || isWorkWechatSource ? "wechat" : "password"} className="w-full">
           <TabsList className="grid w-full grid-cols-2">
             <TabsTrigger value="wechat">企业微信</TabsTrigger>
             <TabsTrigger value="password">用户名/密码</TabsTrigger>
@@ -220,6 +223,12 @@ export default function Auth() {
             </Card>
           </TabsContent>
         </Tabs>
+
+        {FAST_ENTRY_ORIGIN && (
+          <p className="text-center text-xs text-muted-foreground">
+            登录后将自动切换到更快的访问入口；如需留在当前入口，请在地址后加 ?stay=1
+          </p>
+        )}
       </div>
     </div>
   );
