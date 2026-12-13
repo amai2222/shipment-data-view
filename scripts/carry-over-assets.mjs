@@ -17,6 +17,7 @@
  */
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import https from 'node:https';
 
@@ -120,6 +121,42 @@ function download(url, dest) {
   });
 }
 
+/**
+ * 抽查上一版产物是否属于「云端时期」。
+ * 抽 8 个最可能内联 supabase client 的 chunk（main/partner/useVehicleTracking/VehicleTracking），
+ * 下载到临时目录验内容，命中云端特征即判定整代产物不可补回。
+ */
+async function looksLikeCloudGeneration(previous, before) {
+  const valid = previous.filter((f) => typeof f === 'string' && /^[A-Za-z0-9._-]+$/.test(f) && !before.has(f));
+  if (valid.length === 0) return false;
+
+  const priority = /^(main|partner|useVehicleTracking|VehicleTracking)-/;
+  const picked = [
+    ...valid.filter((f) => priority.test(f)).slice(0, 8),
+    ...valid.filter((f) => !priority.test(f)).slice(0, 8),
+  ].slice(0, 8);
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'carryprobe-'));
+  let tainted = 0;
+  try {
+    for (const file of picked) {
+      const dest = path.join(tmp, file);
+      // eslint-disable-next-line no-await-in-loop
+      const ok = await download(`${ORIGIN}/assets/${file}`, dest);
+      if (!ok) continue;
+      if (isTainted(dest)) tainted += 1;
+    }
+  } finally {
+    try {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    } catch {
+      /* 临时目录清理失败不影响构建 */
+    }
+  }
+
+  return tainted > 0;
+}
+
 async function main() {
   if (!fs.existsSync(ASSETS)) {
     console.log('[carry-over] 未找到 dist/assets，跳过');
@@ -146,20 +183,47 @@ async function main() {
     console.log('[carry-over] 线上暂无 asset-manifest.json（首次启用），本次只生成清单');
   }
 
+  // 自动判定「上一版是不是云端时期产物」：抽样下载几个 chunk 验内容。
+  // 命中云端 anon / *.supabase.co 就说明整代产物都是本地化之前的，
+  // 补回它们只会把云端硬编码和 20MB 冗余一起搬进新包 —— 整批跳过。
+  if (previous.length > 0 && (await looksLikeCloudGeneration(previous, before))) {
+    const only = listAssets();
+    fs.writeFileSync(
+      path.join(DIST, MANIFEST),
+      JSON.stringify({ generatedAt: new Date().toISOString(), count: only.length, assets: only }, null, 2),
+    );
+    console.log(
+      `[carry-over] 上一版判定为「云端时期」产物（${previous.length} 个），整批跳过补回，本次产物共 ${only.length} 个`,
+    );
+    return;
+  }
+
+  // 并发补回：串行下载 1000+ 个 chunk 会把 CI（CF Pages 20 分钟构建上限）拖超时，
+  // 2026-12-14 实测本地串行 ~6 分钟，云构建更慢。固定并发 8 + 总时间预算。
+  const CONCURRENCY = Number(process.env.CARRY_OVER_CONCURRENCY || 8);
+  const BUDGET_MS = Number(process.env.CARRY_OVER_BUDGET_MS || 240000);
+  const deadline = Date.now() + BUDGET_MS;
+
+  const queue = previous.filter(
+    (f) => typeof f === 'string' && /^[A-Za-z0-9._-]+$/.test(f) && !before.has(f),
+  );
+
   let carried = 0;
   let failed = 0;
   let purged = 0;
+  let skipped = 0;
   const purgedList = [];
-  for (const file of previous) {
-    // 只允许安全文件名，防路径穿越
-    if (typeof file !== 'string' || !/^[A-Za-z0-9._-]+$/.test(file)) continue;
-    if (before.has(file)) continue;
 
+  async function handle(file) {
+    if (Date.now() > deadline) {
+      skipped += 1;
+      return;
+    }
     const dest = path.join(ASSETS, file);
     const ok = await download(`${ORIGIN}/assets/${file}`, dest);
     if (!ok) {
       failed += 1;
-      continue;
+      return;
     }
 
     const taint = isTainted(dest);
@@ -172,11 +236,20 @@ async function main() {
       }
       purged += 1;
       purgedList.push(`${file} (${taint})`);
-      continue;
+      return;
     }
 
     carried += 1;
   }
+
+  let cursor = 0;
+  const workers = Array.from({ length: Math.min(CONCURRENCY, queue.length || 1) }, async () => {
+    while (cursor < queue.length) {
+      const file = queue[cursor++];
+      await handle(file);
+    }
+  });
+  await Promise.all(workers);
 
   const all = listAssets();
   fs.writeFileSync(
@@ -185,7 +258,7 @@ async function main() {
   );
 
   console.log(
-    `[carry-over] 上一版 ${previous.length} 个，补回 ${carried} 个，丢弃云端残留 ${purged} 个，失败 ${failed} 个，本次产物共 ${all.length} 个`,
+    `[carry-over] 上一版 ${previous.length} 个，待补 ${queue.length} 个 → 补回 ${carried} 个，丢弃云端残留 ${purged} 个，失败 ${failed} 个，超预算跳过 ${skipped} 个，本次产物共 ${all.length} 个`,
   );
   if (purgedList.length) {
     console.log(`[carry-over] 已丢弃：${purgedList.join(', ')}`);
