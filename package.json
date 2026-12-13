@@ -5,8 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit -p tsconfig.app.json && vitest run && vite build && node scripts/carry-over-assets.mjs && node scripts/verify-build.js && node scripts/verify-resource-paths.js",
-    "build:dev": "vite build --mode development && node scripts/verify-build.js && node scripts/verify-resource-paths.js",
+    "build": "tsc --noEmit -p tsconfig.app.json && vitest run && vite build && node scripts/carry-over-assets.mjs && node scripts/verify-build.js && node scripts/verify-resource-paths.js && node scripts/verify-no-cloud-refs.js",
+    "build:dev": "vite build --mode development && node scripts/verify-build.js && node scripts/verify-resource-paths.js && node scripts/verify-no-cloud-refs.js",
     "test": "vitest run",
     "test:watch": "vitest",
     "verify-build": "node scripts/verify-build.js",
@@ -14,7 +14,8 @@
     "lint": "eslint .",
     "preview": "vite preview",
     "type-check": "tsc --noEmit",
-    "update-date": "node scripts/update-cursor-date.js"
+    "update-date": "node scripts/update-cursor-date.js",
+    "verify-no-cloud": "node scripts/verify-no-cloud-refs.js"
   },
   "dependencies": {
     "@hookform/resolvers": "^3.9.0",

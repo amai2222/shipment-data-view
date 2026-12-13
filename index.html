@@ -14,7 +14,7 @@
                    style-src 'self' 'unsafe-inline' https://api.map.baidu.com chrome-extension: moz-extension: safari-extension:; 
                    img-src 'self' data: blob: https://*.baidu.com https://*.bdimg.com https://api.map.baidu.com chrome-extension: moz-extension: safari-extension:; 
                    font-src 'self' data: chrome-extension: moz-extension: safari-extension:; 
-                   connect-src 'self' https://*.baidu.com https://*.gpteng.co https://mnwzvtvyauyxwowjjsmf.supabase.co wss://mnwzvtvyauyxwowjjsmf.supabase.co https://static.cloudflareinsights.com https: chrome-extension: moz-extension: safari-extension:; 
+                   connect-src 'self' https://*.baidu.com https://*.gpteng.co https://pg.325218.xyz wss://pg.325218.xyz https://static.cloudflareinsights.com https: chrome-extension: moz-extension: safari-extension:; 
                    frame-src 'self' chrome-extension: moz-extension: safari-extension:; 
                    object-src 'none'; 
                    base-uri 'self';">
@@ -36,7 +36,9 @@
     <meta name="twitter:site" content="@lovable_dev" />
     <meta name="twitter:image" content="https://lovable.dev/opengraph-image-p98pqg.png" />
     
-    <!-- ✅ 性能优化：DNS 预解析和预连接 -->
+    <!-- ✅ 性能优化：DNS 预解析和预连接（2026-12-14 指向本地化后端，云端项目已暂停） -->
+    <link rel="dns-prefetch" href="https://pg.325218.xyz">
+    <link rel="preconnect" href="https://pg.325218.xyz" crossorigin>
   </head>
 
   <body>
