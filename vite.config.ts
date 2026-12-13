@@ -1,10 +1,85 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react-swc";
 import path from "path";
+import fs from "fs";
 import { componentTagger } from "lovable-tagger";
+
+/**
+ * ============================================================
+ * 前端环境变量「仓库 .env 唯一真相」固化（2026-12-14）
+ * ============================================================
+ * 背景：Cloudflare Pages 构建时 `Exited with error code: 1`，
+ * 真因是 CF 面板里存着 `VITE_SUPABASE_ANON_KEY`（云端 anon），
+ * 它被注入到构建进程的 process.env；而 Vite 的 loadEnv() 里
+ * **process.env 的优先级高于 .env 文件**，于是云端 key 被内联进产物，
+ * 再被 scripts/verify-no-cloud-refs.js 拦下（anon ref=mnwzvtvyauyxwowjjsmf）。
+ *
+ * 所以这里不用 vite 的 loadEnv() 读值，而是直接解析 .env / .env.local，
+ * 再把结果钉回 process.env（覆盖面板注入），并用 define 做第二层硬覆盖。
+ * 想临时让外部变量生效：构建时加 ZKZY_ALLOW_ENV_OVERRIDE=1。
+ */
+const parseEnvFile = (file: string, into: Record<string, string>) => {
+  if (!fs.existsSync(file)) return;
+  const text = fs.readFileSync(file, "utf8");
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith("#")) continue;
+    const eq = line.indexOf("=");
+    if (eq <= 0) continue;
+    const key = line.slice(0, eq).trim();
+    if (!key) continue;
+    let val = line.slice(eq + 1).trim();
+    if (
+      (val.startsWith('"') && val.endsWith('"')) ||
+      (val.startsWith("'") && val.endsWith("'"))
+    ) {
+      val = val.slice(1, -1);
+    }
+    into[key] = val;
+  }
+};
+
+const fileEnv: Record<string, string> = {};
+parseEnvFile(path.resolve(__dirname, ".env"), fileEnv);
+parseEnvFile(path.resolve(__dirname, ".env.local"), fileEnv); // .env.local 覆盖 .env
+
+const ALLOW_ENV_OVERRIDE = process.env.ZKZY_ALLOW_ENV_OVERRIDE === "1";
+if (!ALLOW_ENV_OVERRIDE) {
+  // 硬钉：让 Vite 自己的 env 注入也拿到文件值，无视 CF 面板/宿主环境变量
+  for (const [k, v] of Object.entries(fileEnv)) {
+    if (k.startsWith("VITE_")) process.env[k] = v;
+  }
+}
+
+const pin = (key: string) => JSON.stringify(fileEnv[key] ?? "");
+
+const jwtRefOf = (token: string): string => {
+  try {
+    const payload = token.split(".")[1] || "";
+    const json = JSON.parse(Buffer.from(payload, "base64").toString("utf8"));
+    return typeof json?.ref === "string" ? json.ref : "(no-ref)";
+  } catch {
+    return "(unparsed)";
+  }
+};
+
+// 构建日志里直接打印最终生效的值，CF 构建日志一眼可查
+console.log(
+  `[env-pin] 源=仓库 .env${ALLOW_ENV_OVERRIDE ? "（允许 process.env 覆盖）" : "（忽略 process.env 覆盖）"}`
+);
+console.log(`[env-pin] VITE_SUPABASE_URL=${fileEnv.VITE_SUPABASE_URL ?? ""}`);
+console.log(`[env-pin] VITE_SUPABASE_ANON_KEY ref=${jwtRefOf(fileEnv.VITE_SUPABASE_ANON_KEY ?? "")}`);
+console.log(`[env-pin] VITE_SUPABASE_PROJECT_ID=${fileEnv.VITE_SUPABASE_PROJECT_ID ?? ""}`);
 
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => ({
+  // 第二层硬覆盖：即便有其它插件/路径把 import.meta.env 打平，也强制用文件值
+  define: {
+    "import.meta.env.VITE_SUPABASE_URL": pin("VITE_SUPABASE_URL"),
+    "import.meta.env.VITE_SUPABASE_ANON_KEY": pin("VITE_SUPABASE_ANON_KEY"),
+    "import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY": pin("VITE_SUPABASE_PUBLISHABLE_KEY"),
+    "import.meta.env.VITE_SUPABASE_PROJECT_ID": pin("VITE_SUPABASE_PROJECT_ID"),
+  },
   server: {
     host: "::",
     port: 8080,
