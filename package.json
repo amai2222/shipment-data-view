@@ -15,7 +15,9 @@
     "preview": "vite preview",
     "type-check": "tsc --noEmit",
     "update-date": "node scripts/update-cursor-date.js",
-    "verify-no-cloud": "node scripts/verify-no-cloud-refs.js"
+    "verify-no-cloud": "node scripts/verify-no-cloud-refs.js",
+    "verify:live": "node scripts/verify-live.mjs",
+    "deploy:cf": "bash scripts/cf-pages-deploy.sh"
   },
   "dependencies": {
     "@hookform/resolvers": "^3.9.0",
