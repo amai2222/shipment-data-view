@@ -17,6 +17,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ASSETS_MANIFEST_URL_PATH } from './lib/manifest-path.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -165,12 +166,18 @@ async function main() {
 
   // ③ 版本指纹
   try {
-    const r = await get('/asset-manifest.json');
+    // 文件名唯一事实源见 scripts/lib/manifest-path.mjs：
+    // 构建产物是 assets-manifest.json（复数），此前这里写单数导致永远
+    // 抓到站点兜底 HTML（Unexpected token '<'），版本指纹一直显示 "?"。
+    const r = await get(ASSETS_MANIFEST_URL_PATH);
     if (r.status === 200) {
       const j = JSON.parse(r.text);
-      const count = j.count ?? (j.assets || []).length;
-      report(`📦 manifest generatedAt=${j.generatedAt} count=${count}`);
-      if (j.generatedAt && j.generatedAt.startsWith('2026-12-12')) {
+      // 构建侧（verify-build.js）写的是 timestamp / totalFiles / jsFiles[]，
+      // 不是 generatedAt / count —— 字段名以产物为准，这里做兼容读取。
+      const at = j.timestamp ?? j.generatedAt ?? '?';
+      const count = j.totalFiles ?? (j.jsFiles || []).length;
+      report(`📦 manifest generatedAt=${at} count=${count}`);
+      if (at.startsWith('2026-12-12')) {
         report(`⚠️  generatedAt 仍为 2026-12-12（上一代产物，站点未重新构建）`);
       }
     } else {

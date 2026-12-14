@@ -46,8 +46,8 @@ node scripts/verify-no-cloud-refs.js || die "本地产物含云端硬编码，�
 # ── ③ 记录当前线上版本，用于判断发布是否真的生效 ────────
 say ""
 say "--- 当前线上版本指纹"
-BEFORE_MANIFEST="$(curl -s --max-time 20 "$SITE/asset-manifest.json?cb=$(date +%s)" || true)"
-BEFORE_AT="$(printf '%s' "$BEFORE_MANIFEST" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const j=JSON.parse(s);console.log(j.generatedAt||"?")}catch{console.log("?")}})' 2>/dev/null || echo '?')"
+BEFORE_MANIFEST="$(curl -s --max-time 20 "$SITE/assets-manifest.json?cb=$(date +%s)" || true)"
+BEFORE_AT="$(printf '%s' "$BEFORE_MANIFEST" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const j=JSON.parse(s);console.log(j.timestamp||j.generatedAt||"?")}catch{console.log("?")}})' 2>/dev/null || echo '?')"
 BEFORE_ENTRY="$(curl -s --max-time 20 "$SITE/?cb=$(date +%s)" | grep -oE 'src="/assets/main-[^"]+\.js"' | head -1 | sed 's/src="//;s/"//' || true)"
 say "manifest generatedAt = $BEFORE_AT"
 say "入口 chunk           = ${BEFORE_ENTRY:-(未取到)}"
@@ -89,8 +89,8 @@ say "--- 等待线上生效（最多 180s）"
 CHANGED=0
 for i in $(seq 1 36); do
   sleep 5
-  NOW_AT="$(curl -s --max-time 15 "$SITE/asset-manifest.json?cb=$(date +%s)" \
-    | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const j=JSON.parse(s);console.log(j.generatedAt||"?")}catch{console.log("?")}})' 2>/dev/null || echo '?')"
+  NOW_AT="$(curl -s --max-time 15 "$SITE/assets-manifest.json?cb=$(date +%s)" \
+    | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const j=JSON.parse(s);console.log(j.timestamp||j.generatedAt||"?")}catch{console.log("?")}})' 2>/dev/null || echo '?')"
   NOW_ENTRY="$(curl -s --max-time 15 "$SITE/?cb=$(date +%s)" | grep -oE 'src="/assets/main-[^"]+\.js"' | head -1 | sed 's/src="//;s/"//' || true)"
   if [ "$NOW_ENTRY" != "${BEFORE_ENTRY:-}" ] && [ -n "$NOW_ENTRY" ]; then
     say "[$((i*5))s] 已切换：manifest=$NOW_AT entry=$NOW_ENTRY"
