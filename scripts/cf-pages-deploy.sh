@@ -59,6 +59,18 @@ if [ "$DRY_RUN" = "1" ]; then
 fi
 
 # ── ④ 凭据 ─────────────────────────────────────────────
+# 支持把凭据放在 $(git rev-parse --show-toplevel)/.cf-pages.env 或 ~/.cf-pages.env，
+# 脚本自动加载（不覆盖已导出的环境变量）。文件权限请设 600，且不要提交到仓库。
+for _cf_f in "$ROOT/.cf-pages.env" "$HOME/.cf-pages.env"; do
+  if [ -f "$_cf_f" ]; then
+    say "加载凭据文件: $_cf_f"
+    set -a
+    # shellcheck disable=SC1090
+    . "$_cf_f"
+    set +a
+  fi
+done
+
 [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || die "缺少 CLOUDFLARE_API_TOKEN（Dashboard → My Profile → API Tokens，权限 Account:Cloudflare Pages:Edit）"
 [ -n "${CLOUDFLARE_ACCOUNT_ID:-}" ] || die "缺少 CLOUDFLARE_ACCOUNT_ID（Dashboard 右下角 32 位 hex）"
 export CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID

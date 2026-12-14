@@ -40,3 +40,6 @@ supabase/.temp/
 
 # Deno 本地类型检查副产物（Edge Functions 在服务器以 --env-file 直接运行，不消费 lock）
 deno.lock
+
+# Cloudflare Pages 发布凭据（含 API Token，禁止入库）
+.cf-pages.env
