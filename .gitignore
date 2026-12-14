@@ -43,3 +43,7 @@ deno.lock
 
 # Cloudflare Pages 发布凭据（含 API Token，禁止入库）
 .cf-pages.env
+
+# env 备份不入库
+.env.bak-*
+.env.local.bak-*
