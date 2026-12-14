@@ -373,66 +373,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       let loginError: string | undefined;
 
       if (!usernameOrEmail.includes('@')) {
-        // 用户名登录：通过专用的查询函数把用户名换成邮箱，再走邮箱密码登录。
-        // 业务表已不对匿名开放，这里只调用 get_login_email_by_username（只返回邮箱和启用状态）。
-        // 原先直接调用线上 username-login 拿到的令牌由线上签发，
-        // 当前后端的登录服务是本地的，校验不过这个令牌（提示"登录失败，请重试"）。
-        // 这里用 fetch 而不是 supabase.from()：未登录时 supabase-js 会带上线上签名的 anon 令牌，
-        // 本地后端的签名密钥不同，会直接返回 401（JWSInvalidSignature）。
-        const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string;
-        const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string;
-        let localProfile: { email?: string | null; is_active?: boolean | null } | null = null;
-        let profileLookupFailed = false;
-        try {
-          const resp = await fetch(
-            `${supabaseUrl}/rest/v1/rpc/get_login_email_by_username`,
-            {
-              method: 'POST',
-              headers: { apikey: anonKey, 'Content-Type': 'application/json' },
-              body: JSON.stringify({ p_username: usernameOrEmail.trim() }),
-            }
-          );
-          if (resp.ok) {
-            // 查不到用户名时函数返回空数组，属于正常情况
-            const rows = (await resp.json()) as Array<{ email?: string | null; is_active?: boolean | null }>;
-            localProfile = Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
-          } else {
-            profileLookupFailed = true;
-          }
-        } catch {
-          profileLookupFailed = true;
-        }
-        if (profileLookupFailed) {
-          console.warn('用户名登录：本地用户查询失败，回退到 username-login');
-        }
-
-        if (localProfile && localProfile.is_active === false) {
-          // 与原 username-login 的校验保持一致：已停用的账号不允许登录
-          loginError = '用户名或密码错误';
-        } else if (localProfile?.email) {
-          const localEmail = localProfile.email;
-          const { error: authError } = await supabase.auth.signInWithPassword({
-            email: localEmail,
-            password,
-          });
-          if (authError) {
-            console.warn('用户名登录：本地密码登录失败', authError.code, authError.message);
-            loginError = '用户名或密码错误';
-          }
-        } else {
+        // 用户名登录：全程在服务端完成（用户名 → 邮箱 → 密码校验 → 签发令牌）。
+        // 前端不再调用 rpc/get_login_email_by_username —— 该 RPC 对 anon 的执行权
+        // 已在迁移 202612141600 中回收，邮箱永不出现在任何响应里，
+        // 「用户名 → 邮箱」枚举面因此关闭。
+        // 所有失败一律落到「用户名或密码错误」，服务端不区分
+        // 用户不存在 / 已停用 / 密码错误，前端也无从判断。
+        // 用 functions.invoke 而不是 supabase.from()：未登录时 supabase-js 会带
+        // 线上签名的 anon 令牌，本地后端签名密钥不同会直接 401（JWSInvalidSignature）。
         const { data, error } = await supabase.functions.invoke('username-login', {
-          body: { username: usernameOrEmail, password }
+          body: { username: usernameOrEmail.trim(), password },
         });
-        if (error || !data?.access_token || !data?.refresh_token) {
+        const tokens = data as { access_token?: string; refresh_token?: string } | null;
+        if (error || !tokens?.access_token || !tokens?.refresh_token) {
+          console.warn('用户名登录：服务端校验未通过', error?.message ?? 'no token in response');
           loginError = '用户名或密码错误';
         } else {
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          const { access_token, refresh_token } = data as { access_token: string; refresh_token: string };
-          const { error: setErr } = await supabase.auth.setSession({ access_token, refresh_token });
+          const { error: setErr } = await supabase.auth.setSession({
+            access_token: tokens.access_token,
+            refresh_token: tokens.refresh_token,
+          });
           if (setErr) {
             loginError = '登录失败，请重试';
           }
-        }
         }
       } else {
         const { error: authError } = await supabase.auth.signInWithPassword({

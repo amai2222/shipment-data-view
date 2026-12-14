@@ -1,6 +1,6 @@
 {
   "note": "门禁基线：指标只允许下降。由 scripts/gate-check.mjs 自动收紧，勿手改放宽。",
-  "updatedAt": "2026-12-14T04:29:42.217Z",
+  "updatedAt": "2026-12-14T06:44:20.837Z",
   "tscErrors": 995,
   "tscByCode": {
     "TS6133": 954,
@@ -11,7 +11,7 @@
     "TS2739": 3
   },
   "eslintErrors": 578,
-  "eslintWarnings": 135,
+  "eslintWarnings": 134,
   "anyAs": 110,
   "anyColon": 366
 }
