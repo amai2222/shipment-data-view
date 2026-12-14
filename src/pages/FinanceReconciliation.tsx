@@ -676,7 +676,9 @@ export default function FinanceReconciliation() {
   const handleAutoReconcile = async (partnerId?: string) => {
     setIsReconciling(true);
     try {
-      const { data, error } = await supabase.rpc('auto_reconcile_by_waybill_1120', {
+      // 库中只有 _1116 版（20250131_add_auto_reconciliation_function.sql），
+      // 之前误写的 _1120 从未创建，属于函数名漂移
+      const { data, error } = await supabase.rpc('auto_reconcile_by_waybill_1116', {
         p_partner_id: partnerId && partnerId !== 'all' ? partnerId : null
       });
 

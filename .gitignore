@@ -28,6 +28,9 @@ dist-ssr
 # Cursor editor temporary files
 # 忽略 Cursor 自动保存的临时截图和文件
 assets/c__Users_*
+
+# 临时排查产物（SQL 探针、函数 dump 中间件等），不入库
+temp/
 assets/**/*cursor*
 assets/**/*workspaceStorage*
 

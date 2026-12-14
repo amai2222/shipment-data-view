@@ -1,13 +1,11 @@
 // 用户删除函数 V2 - 支持智能数据转移
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts"
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { getCorsHeaders, requireUser, requireRole, forbidden, roleWeight } from '../_shared/auth.ts'
 
-const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-}
+async function handler(req: Request): Promise<Response> {
+  const corsHeaders = getCorsHeaders(req)
 
-serve(async (req) => {
   // 处理 CORS 预检请求
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders })
@@ -25,6 +23,17 @@ serve(async (req) => {
         }
       }
     )
+
+    // ==================== 鉴权闸门 ====================
+    // 1. 必须是已登录用户；2. 必须是管理员；3. 不能删自己 / 不能删权限更高的人
+    const auth = await requireUser(req, supabaseAdmin)
+    if (!auth.ok) return auth.res
+
+    const roleCheck = requireRole(auth.user, ['admin', 'super_admin', 'system_admin'], {
+      resolvedRole: auth.role,
+      req,
+    })
+    if (!roleCheck.ok) return roleCheck.res
 
     // 获取请求数据
     const requestData = await req.json()
@@ -56,6 +65,26 @@ serve(async (req) => {
           status: 404, 
           headers: { ...corsHeaders, 'Content-Type': 'application/json' } 
         }
+      )
+    }
+
+    // 自我保护：不允许删除自己
+    if (userId === auth.user.id) {
+      return forbidden('不能删除自己的账号', req)
+    }
+
+    // 纵向越权防护：不允许删除权限高于或等于自己的用户
+    const { data: targetAuthUser } = await supabaseAdmin.auth.admin.getUserById(userId)
+    const targetRole =
+      (targetAuthUser?.user?.app_metadata?.role as string | undefined) ??
+      (targetAuthUser?.user?.user_metadata?.role as string | undefined) ??
+      (targetUser.role as string | undefined) ??
+      null
+
+    if (roleWeight(targetRole) >= roleWeight(auth.role)) {
+      return forbidden(
+        `无权删除角色为 ${targetRole ?? '未知'} 的用户（不低于当前操作者 ${auth.role}）`,
+        req,
       )
     }
 
@@ -229,5 +258,10 @@ serve(async (req) => {
       }
     )
   }
-})
+}
+
+// Supabase 官方运行时：自起 HTTP 服务；被 dispatcher import 时只导出 handler
+if (import.meta.main) serve(handler)
+
+export default handler
 

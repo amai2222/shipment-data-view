@@ -21,7 +21,6 @@ import { ContractAuditLogs } from '@/components/contracts/ContractAuditLogs';
 import { ContractAdvancedPermissions } from '@/components/contracts/ContractAdvancedPermissions';
 import { ContractDashboard } from '@/components/contracts/ContractDashboard';
 import { ContractWorkflow } from '@/components/contracts/ContractWorkflow';
-import { ContractReports } from '@/components/contracts/ContractReports';
 import { relaxedSupabase as supabase } from '@/lib/supabase-helpers';
 import { escapeOrValue } from '@/lib/postgrestFilter';
 import { useToast } from '@/hooks/use-toast';
@@ -29,6 +28,14 @@ import { useFilterState } from '@/hooks/useFilterState';
 import { Upload, Search, FileText, Filter, Plus, Download, Trash2, Settings, Tag, Hash, Shield, Archive, Bell, FileSearch, UserCheck } from 'lucide-react';
 import { PageHeader } from '@/components/PageHeader';
 import { format } from 'date-fns';
+import { lazyNamed } from '@/components/charts/lazyNamed';
+import { ChartBox } from '@/components/charts/ChartBox';
+
+// ✅ P0-PERF-1：图表组件二次懒加载，recharts/d3 不随页面 chunk 一起预载
+const ContractReports = lazyNamed(
+  () => import('@/components/contracts/ContractReports'),
+  'ContractReports',
+);
 
 interface Contract {
   id: string;
@@ -620,7 +627,9 @@ export default function ContractManagement() {
       )}
 
       {activeTab === 'reports' && (
-        <ContractReports />
+        <ChartBox height="h-[480px]">
+          <ContractReports />
+        </ChartBox>
       )}
 
       {activeTab === 'contracts' && (

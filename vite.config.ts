@@ -159,6 +159,21 @@ export default defineConfig(({ mode }) => ({
     minify: 'esbuild',
     sourcemap: false,
 
+    // ✅ P0-PERF-1：主站首屏不再预载图表块。
+    // charts 只被路由级懒加载页面引用；但 victory-vendor 转发 d3-* 会产生
+    // 「首屏块 → 图表块」的反向静态边，让 Vite 的自动 modulepreload 命中它。
+    // 这里只对主站 index.html 的预载清单做过滤，partner.html（概览页首屏
+    // 就要图表）保持原样，避免拖慢合作方门户。
+    modulePreload: {
+      polyfill: true,
+      resolveDependencies(_filename, deps, context) {
+        if (context?.hostType !== 'html' || !/(^|\/)index\.html$/.test(context.hostId)) {
+          return deps;
+        }
+        return deps.filter((dep) => !/[\\/]charts-[^\\/]*\.js$/.test(dep));
+      },
+    },
+
     rollupOptions: {
       input: {
         main: path.resolve(__dirname, 'index.html'),
@@ -179,24 +194,54 @@ export default defineConfig(({ mode }) => ({
           return 'assets/[name]-[hash:8].[ext]';
         },
         
-        // ✅ 修改 2: 最安全的拆包策略 - 避免初始化顺序问题
-        // 关键原则：所有依赖 React 的库必须能访问到 React 实例
-        // 使用更保守的策略，将大部分库打包在一起，避免 TDZ (Temporal Dead Zone) 错误
+        // ✅ P0-PERF-1：逐项判断拆包，避免 catch-all 把图表库再吞回首屏
+        // 拆分目标（gzip / 首屏依赖关系）：
+        //   react-core  —— react/react-dom/scheduler/react-is，必进首屏（约 45 KB gz）
+        //   ui-radix    —— @radix-ui/*，必进首屏
+        //   charts      —— recharts + victory-vendor + d3-*，仅路由懒加载页面引用，不进首屏
+        //   vendor-misc —— 其余 node_modules（含 lucide/query/router 等），必进首屏
+        // 判断顺序：先特殊单包 → 再 charts → 再 react-core/ui-radix → 最后 misc。
         manualChunks: (id) => {
-          if (!id.includes('node_modules')) {
-            return; // 非 node_modules 的代码不处理
+          const norm = id.replace(/\\/g, '/');
+          const nm = norm.lastIndexOf('node_modules/');
+          if (nm === -1) {
+            return; // 非 node_modules（业务代码）交给 Rollup 自动分割
           }
-          
-          // 1. 明确不依赖 React 的库，单独打包（这些库不会导致 React 相关错误）
-          if (id.includes('xlsx')) return 'xlsx-vendor';
-          if (id.includes('@supabase/supabase-js')) return 'supabase-vendor';
-          if (id.includes('date-fns')) return 'date-fns-vendor';
-          if (id.includes('zod')) return 'zod-vendor';
-          
-          // 2. 所有其他库（包括 React、@radix-ui、recharts、@tanstack/react-query 等）都打包到 react-vendor
-          // 这样可以确保它们都使用同一个 React 实例，避免 createContext、forwardRef、useLayoutEffect 等错误
-          // 同时避免模块初始化顺序问题（TDZ 错误）
-          return 'react-vendor';
+
+          // 取包名：支持嵌套 node_modules 与 @scope/name
+          const parts = norm.slice(nm + 'node_modules/'.length).split('/');
+          const pkg = parts[0].startsWith('@') ? `${parts[0]}/${parts[1] || ''}` : parts[0];
+
+          if (pkg === 'xlsx') return 'xlsx-vendor';
+          if (pkg === '@supabase/supabase-js' || pkg.startsWith('@supabase/')) return 'supabase-vendor';
+          if (pkg === 'date-fns' || pkg.startsWith('date-fns/')) return 'date-fns-vendor';
+          if (pkg === 'zod') return 'zod-vendor';
+
+          // charts：recharts 及其独占依赖。d3-* 全部归入，确保 victory-vendor 的
+          // 转发边落在同一块内，不产生「首屏块 → 图表块」的反向边。
+          if (
+            pkg === 'recharts' ||
+            pkg === 'victory-vendor' ||
+            pkg === 'recharts-scale' ||
+            pkg === 'react-smooth' ||
+            pkg === 'react-resize-detector' ||
+            pkg === 'decimal.js-light' ||
+            pkg === 'internmap' ||
+            pkg === 'delaunator' ||
+            pkg === 'robust-predicates' ||
+            pkg.startsWith('d3-')
+          ) {
+            return 'charts';
+          }
+
+          // react 核心（含 scheduler / react-is，避免被 charts 或 misc 反向引用）
+          if (pkg === 'react' || pkg === 'react-dom' || pkg === 'scheduler' || pkg === 'react-is') {
+            return 'react-core';
+          }
+
+          if (pkg.startsWith('@radix-ui/')) return 'ui-radix';
+
+          return 'vendor-misc';
         },
       },
     },

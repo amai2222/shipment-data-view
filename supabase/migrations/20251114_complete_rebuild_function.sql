@@ -5,28 +5,12 @@
 -- ============================================================================
 
 -- 第一步：彻底清理所有版本的函数
-DO $$ 
-DECLARE
-    func_signature TEXT;
-BEGIN
-    -- 查找并删除所有 get_invoice_requests_filtered_1114 函数
-    FOR func_signature IN 
-        SELECT pg_get_functiondef(oid)
-        FROM pg_proc 
-        WHERE proname = 'get_invoice_requests_filtered_1114'
-          AND pronamespace = 'public'::regnamespace
-    LOOP
-        BEGIN
-            EXECUTE 'DROP FUNCTION IF EXISTS public.get_invoice_requests_filtered_1114 CASCADE';
-            RAISE NOTICE '✓ 已删除函数';
-        EXCEPTION WHEN OTHERS THEN
-            RAISE NOTICE '清理时出错: %', SQLERRM;
-        END;
-    END LOOP;
-END $$;
-
--- 等待一下确保清理完成
-SELECT pg_sleep(0.5);
+-- 2026-12-14 改写：原实现用 pg_get_functiondef() 遍历 pg_proc 后 EXECUTE DROP，
+-- 在空库重放时函数不存在，但 DROP IF EXISTS 本身幂等，改为显式语句即可，
+-- 不再依赖库内当前状态。
+DROP FUNCTION IF EXISTS public.get_invoice_requests_filtered_1114(
+    TEXT, TEXT, TEXT, DATE, TEXT, UUID, TEXT, TEXT, TEXT, UUID, INTEGER, INTEGER, INTEGER, INTEGER
+) CASCADE;
 
 -- 第二步：创建新的正确版本
 CREATE OR REPLACE FUNCTION public.get_invoice_requests_filtered_1114(

@@ -3,60 +3,141 @@
 
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { createClient, SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.50.5";
-
-const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-};
+import {
+  getCorsHeaders,
+  requireUser,
+  verifyWecomSignature,
+  badSignature,
+  type WecomCallbackParams,
+} from "../_shared/auth.ts";
 
 // 从环境变量中获取配置
 const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
 const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY')!; // 需要用到 anon key 来创建用户客户端
 const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
 const workWechatSecret = Deno.env.get('WORK_WECHAT_SECRET')!;
+// 企业微信回调校验三件套（后台「接收消息」页面配置）
+const workWechatCallbackToken = Deno.env.get('WORK_WECHAT_TOKEN') ?? '';
+const workWechatEncodingAESKey = Deno.env.get('WORK_WECHAT_ENCODING_AES_KEY') ?? '';
+const workWechatCorpId = Deno.env.get('WORK_WECHAT_CORP_ID') ?? '';
+
+/** 从回调 URL 的 query 中提取签名参数 */
+function callbackParams(url: URL, extra?: { encrypt?: string | null }): WecomCallbackParams {
+  return {
+    signature: url.searchParams.get('signature'),
+    msg_signature: url.searchParams.get('msg_signature'),
+    timestamp: url.searchParams.get('timestamp'),
+    nonce: url.searchParams.get('nonce'),
+    echostr: url.searchParams.get('echostr'),
+    encrypt: extra?.encrypt ?? url.searchParams.get('encrypt'),
+  };
+}
 
 /**
  * 主服务函数，处理所有进入的请求
  */
-serve(async (req) => {
+async function handler(req: Request): Promise<Response> {
+  const corsHeaders = getCorsHeaders(req);
+
   // 预检请求（CORS）
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
 
   try {
-    // =================================================================================
-    // 核心安全逻辑：验证用户身份并从数据库获取真实的企业微信ID
-    // =================================================================================
+    const url = new URL(req.url);
 
-    // 1. 基于请求头中的 Authorization 创建一个代表当前登录用户的 Supabase 客户端
+    // =================================================================================
+    // A. 企业微信后台 URL 校验（GET + echostr）：允许匿名访问，但必须通过验签
+    // =================================================================================
+    const echoStr = url.searchParams.get('echostr');
+    if (req.method === 'GET' && echoStr) {
+      const verified = await verifyWecomSignature(
+        callbackParams(url),
+        workWechatCallbackToken,
+        workWechatEncodingAESKey,
+        workWechatCorpId,
+      );
+
+      if (!verified.ok) {
+        console.warn('企业微信 URL 校验签名失败:', verified.reason);
+        return badSignature(`企业微信 URL 校验失败: ${verified.reason}`, req);
+      }
+
+      return new Response(verified.plaintext ?? echoStr, {
+        status: 200,
+        headers: { ...corsHeaders, 'Content-Type': 'text/plain' },
+      });
+    }
+
+    const body = await req.json();
+    const action = body?.action;
+
+    // =================================================================================
+    // B. 企业微信审批回调（无用户上下文，走管理员权限）：必须先验签，防止伪造审批结果
+    // =================================================================================
+    if (action === 'callback') {
+      // 回调验签依赖三个 secrets；缺失时不能静默 403（会表现为永远不可用），需显式 503 提示运维补齐
+      const missingConfig = [
+        ['WORK_WECHAT_TOKEN', workWechatCallbackToken],
+        ['WORK_WECHAT_ENCODING_AES_KEY', workWechatEncodingAESKey],
+        ['WORK_WECHAT_CORP_ID', workWechatCorpId],
+      ]
+        .filter(([, value]) => !value)
+        .map(([name]) => name);
+
+      if (missingConfig.length > 0) {
+        console.error(`企微回调未配置，缺少环境变量: ${missingConfig.join(', ')}`);
+        return new Response(
+          JSON.stringify({
+            error: `企微回调未配置：缺少 ${missingConfig.join('/')}`,
+            code: 'CALLBACK_NOT_CONFIGURED',
+          }),
+          { status: 503, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+        );
+      }
+
+      const verified = await verifyWecomSignature(
+        callbackParams(url, { encrypt: body?.encrypt ?? body?.Encrypt ?? null }),
+        workWechatCallbackToken,
+        workWechatEncodingAESKey,
+        workWechatCorpId,
+      );
+
+      if (!verified.ok) {
+        console.warn('企业微信审批回调签名失败:', verified.reason);
+        return badSignature(`审批回调签名校验失败: ${verified.reason}`, req);
+      }
+
+      const supabaseAdminClient = createClient(supabaseUrl, supabaseServiceKey);
+      return await handleApprovalCallback(body, supabaseAdminClient, corsHeaders);
+    }
+
+    // =================================================================================
+    // C. 前端提交审批：必须携带有效用户 JWT
+    // =================================================================================
+    const supabaseAdmin = createClient(supabaseUrl, supabaseServiceKey);
+    const auth = await requireUser(req, supabaseAdmin);
+    if (!auth.ok) return auth.res;
+
+    // 基于请求头中的 Authorization 创建一个代表当前登录用户的 Supabase 客户端
     const supabaseClient = createClient(
       supabaseUrl,
       supabaseAnonKey,
       { global: { headers: { Authorization: req.headers.get('Authorization')! } } }
     );
 
-    // 2. 获取当前登录的用户信息
-    const { data: { user }, error: userError } = await supabaseClient.auth.getUser();
-    if (userError || !user) {
-      console.error("用户认证失败:", userError);
-      return new Response(JSON.stringify({ error: '用户未认证，请重新登录' }), {
-        status: 401,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      });
-    }
+    console.log(`请求来自已认证用户: ${auth.user.id} (${auth.user.email})`);
 
-    console.log(`请求来自已认证用户: ${user.id} (${user.email})`);
-
-    // 3. 从 'profiles' 表中安全地获取该用户的企业微信 ID
+    // 从 'profiles' 表中安全地获取该用户的企业微信 ID
     const { data: profile, error: profileError } = await supabaseClient
       .from('profiles')
       .select('work_wechat_userid')
-      .eq('id', user.id)
+      .eq('id', auth.user.id)
       .single();
 
     if (profileError || !profile || !profile.work_wechat_userid) {
-      console.error(`无法获取用户 ${user.id} 的企业微信ID:`, profileError);
+      console.error(`无法获取用户 ${auth.user.id} 的企业微信ID:`, profileError);
       // 这个错误信息会直接显示给前端，是解决问题的关键
       throw new Error('无法获取您的企业微信用户ID。请确保您的账户已在系统中正确绑定企业微信。');
     }
@@ -65,45 +146,39 @@ serve(async (req) => {
     const verified_applicant_userid = profile.work_wechat_userid;
     console.log(`成功从数据库获取到用户的企业微信ID: ${verified_applicant_userid}`);
 
-    // =================================================================================
-    // 请求处理逻辑
-    // =================================================================================
-    
-    const body = await req.json();
-    const action = body.action;
-
     // 强制使用从数据库中验证过的ID，覆盖掉前端可能传来的任何值
     body.applicant_userid = verified_applicant_userid;
 
     if (action === 'submit') {
-      // 提交审批申请
       // 注意：传入的是 supabaseClient，它代表了当前用户的权限
-      return await submitApproval(body, supabaseClient);
-    } else if (action === 'callback') {
-      // 处理审批回调，这部分是企业微信服务器调用的，没有用户上下文，需要用管理员权限
-      const supabaseAdminClient = createClient(supabaseUrl, supabaseServiceKey);
-      return await handleApprovalCallback(body, supabaseAdminClient);
-    } else {
-      throw new Error('无效的操作');
+      return await submitApproval(body, supabaseClient, corsHeaders);
     }
+
+    throw new Error('无效的操作');
 
   } catch (error) {
     console.error('企业微信审批流程发生顶级错误:', error);
+    const message = error instanceof Error ? error.message : String(error);
     return new Response(JSON.stringify({ 
-      error: error.message || '操作失败，发生未知错误' 
+      error: message || '操作失败，发生未知错误' 
     }), {
       status: 500,
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      headers: { ...getCorsHeaders(req), 'Content-Type': 'application/json' },
     });
   }
-});
+}
+
+// Supabase 官方运行时：自起 HTTP 服务；被 dispatcher import 时只导出 handler
+if (import.meta.main) serve(handler);
+
+export default handler;
 
 /**
  * 提交审批申请到企业微信
  * @param body - 请求体，其中 applicant_userid 是经过后端验证的
  * @param supabase - 代表当前用户的Supabase客户端实例
  */
-async function submitApproval(body: any, supabase: SupabaseClient) {
+async function submitApproval(body: any, supabase: SupabaseClient, corsHeaders: Record<string, string>) {
   const { 
     payment_request_id, 
     applicant_userid, // 这个ID现在是安全可信的
@@ -204,7 +279,7 @@ async function submitApproval(body: any, supabase: SupabaseClient) {
  * @param body - 企业微信回调的请求体
  * @param supabaseAdmin - 拥有管理员权限的Supabase客户端实例
  */
-async function handleApprovalCallback(body: any, supabaseAdmin: SupabaseClient) {
+async function handleApprovalCallback(body: any, supabaseAdmin: SupabaseClient, corsHeaders: Record<string, string>) {
   console.log('收到企业微信审批回调:', body);
 
   const { sp_no, approve_status } = body;

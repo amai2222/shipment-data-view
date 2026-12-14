@@ -4,7 +4,7 @@
  * 问题：Cloudflare Pages 每次部署只保留当前构建的 assets。
  * 用户停在旧页面时点菜单，请求的是旧 hash 的 chunk（已被删除）→ 404 → 页面加载失败。
  *
- * 做法：构建完成后，把线上上一版 asset-manifest.json 里列出的文件
+ * 做法：构建完成后，把线上上一版 assets-manifest.json 里列出的文件
  * 从当前线上补回 dist/assets。这样新旧两套 chunk 同时存在，
  * 旧页面无需刷新也能正常工作。
  *
@@ -20,11 +20,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import https from 'node:https';
+import { ASSETS_MANIFEST_FILENAME } from './lib/manifest-path.mjs';
 
 const DIST = path.resolve(process.env.DIST_DIR || 'dist');
 const ASSETS = path.join(DIST, 'assets');
 const ORIGIN = (process.env.CARRY_OVER_ORIGIN || 'https://ynzkzy.325218.xyz').replace(/\/+$/, '');
-const MANIFEST = 'asset-manifest.json';
+// 文件名必须与 verify-build.js 一致，统一从 lib/manifest-path.mjs 取，见该文件头注释。
+const MANIFEST = ASSETS_MANIFEST_FILENAME;
 
 // 云端残留特征：命任一条即视为不可补回
 const TAINT_PATTERNS = [
@@ -180,7 +182,7 @@ async function main() {
   const previous = Array.isArray(online?.assets) ? online.assets : [];
 
   if (previous.length === 0) {
-    console.log('[carry-over] 线上暂无 asset-manifest.json（首次启用），本次只生成清单');
+    console.log(`[carry-over] 线上暂无 ${MANIFEST}（首次启用），本次只生成清单`);
   }
 
   // 自动判定「上一版是不是云端时期产物」：抽样下载几个 chunk 验内容。

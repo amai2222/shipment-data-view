@@ -5,8 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit -p tsconfig.app.json && vitest run && vite build && node scripts/carry-over-assets.mjs && node scripts/verify-build.js && node scripts/verify-resource-paths.js && node scripts/verify-no-cloud-refs.js",
+    "build": "tsc --noEmit -p tsconfig.app.json && node scripts/gate-check.mjs && vitest run && vite build && node scripts/carry-over-assets.mjs && node scripts/verify-build.js && node scripts/verify-resource-paths.js && node scripts/verify-no-cloud-refs.js",
     "build:dev": "vite build --mode development && node scripts/verify-build.js && node scripts/verify-resource-paths.js && node scripts/verify-no-cloud-refs.js",
+    "gate": "node scripts/gate-check.mjs",
+    "gate:update-baseline": "node scripts/gate-check.mjs --update-baseline",
     "test": "vitest run",
     "test:watch": "vitest",
     "verify-build": "node scripts/verify-build.js",

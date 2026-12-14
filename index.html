@@ -43,186 +43,95 @@
 
   <body>
     <div id="root"></div>
-    <!-- 提前注册错误处理器，在页面加载前捕获错误 -->
+    <!--
+      ============================================================
+      运行时诊断（P0-FE-2 修复）
+      ============================================================
+      原则：只读旁路监听，不吞错。
+      1) 不覆写 window.fetch / XMLHttpRequest.prototype.*，不改原生行为；
+      2) console.error / console.warn 包装器「先原样调用原始方法」，再采样上报，
+         因此控制台永远能看到真实报错；
+      3) unhandledrejection / error 只监听，绝不 preventDefault / stopPropagation；
+      4) 网络失败与慢请求通过 PerformanceObserver('resource') 旁路采集；
+      5) 「生产不刷屏」由上报侧限流保证：sampleRate=0.1 + 每秒最多 3 条，
+         本地环形缓冲 50 条，供 window.__APP_DIAG__ 现场导出；
+      6) 上报目标 window.__APP_ERROR_SINK__(item)，不存在则仅入缓冲；
+      7) 无 eval / new Function，兼容现有 CSP。
+    -->
     <script>
-      // 提前注册错误处理器（在React加载前）
-      (function() {
-        // 忽略的错误模式（浏览器扩展、Cloudflare Insights、懒加载缓存错误等非关键错误）
-        const ignoredPatterns = [
-          'ERR_ADDRESS_INVALID',
-          'net::ERR_ADDRESS_INVALID',
-          'ERR_NAME_NOT_RESOLVED',
-          'ERR_CONNECTION_REFUSED',
-          'ERR_FAILED',
-          'cloudflareinsights',
-          'beacon.min.js',
-          'static.cloudflareinsights.com',
-          'cloudflare',
-          'chrome-extension://',
-          'moz-extension://',
-          'safari-extension://',
-          'extension://',
-          'Content Security Policy',
-          'CSP',
-          'violates the following Content Security Policy directive',
-          'Executing inline script violates',
-          'Either the \'unsafe-inline\' keyword',
-          'The action has been blocked',
-          'tab.js', // 浏览器扩展脚本
-          'content.js',
-          'background.js',
-          'wasm-unsafe-eval',
-          'inline-speculation-rules',
-          'fleet manager projects',
-          'internal driver vehicle change',
-          'supabase.co/rest/v1/',
-          // 懒加载缓存错误
-          'SyntaxError: Unexpected token \'<\'',
-          'Unexpected token \'<\'',
-          '懒加载错误',
-          'Lazy load error',
-          'ChunkLoadError',
-          'Failed to fetch dynamically imported module',
-          'Loading chunk',
-          // 浏览器扩展异步消息错误
-          'A listener indicated an asynchronous response',
-          'asynchronous response by returning true',
-          'message channel closed',
-          'message channel closed before a response was received',
-          // 网络相关
-          'NetworkError',
-          'Failed to fetch',
-          'Load failed'
-        ];
-        
-        // 检查是否应该忽略错误
-        function shouldIgnoreError(message, source) {
-          const fullMessage = (message || '') + ' ' + (source || '');
-          return ignoredPatterns.some(pattern => 
-            fullMessage.includes(pattern)
-          );
-        }
-        
-        // 拦截console.error（包括网络错误）
-        const originalError = console.error;
-        console.error = function(...args) {
-          const message = args.join(' ');
-          if (!shouldIgnoreError(message, '')) {
-            originalError.apply(console, args);
-          }
-        };
-        
-        // 拦截console.warn（网络错误有时也会显示为警告）
-        const originalWarn = console.warn;
-        console.warn = function(...args) {
-          const message = args.join(' ');
-          if (!shouldIgnoreError(message, '')) {
-            originalWarn.apply(console, args);
-          }
-        };
-        
-        // 拦截window.error事件（包括资源加载错误）
-        window.addEventListener('error', function(event) {
-          const errorMessage = event.message || '';
-          const errorSource = event.filename || event.target?.src || event.target?.href || '';
-          const errorTarget = event.target;
-          
-          // 检查是否是资源加载错误（script、link、img等）
-          if (errorTarget && (errorTarget.tagName === 'SCRIPT' || errorTarget.tagName === 'LINK' || errorTarget.tagName === 'IMG')) {
-            const src = errorTarget.src || errorTarget.href || '';
-            if (shouldIgnoreError(errorMessage, src)) {
-              event.preventDefault();
-              event.stopPropagation();
-              event.stopImmediatePropagation();
-              // 阻止错误冒泡到控制台
-              if (errorTarget.onerror) {
-                errorTarget.onerror = null;
-              }
-              return false;
+  /* 运行时诊断：只读旁路监听，不吞错。
+     - 不覆写 fetch / XHR；console.error|warn 先调用原始方法，再采样上报
+     - unhandledrejection / error 只监听，不阻断（不调用 preventDefault）
+     - 防刷屏放在上报侧：采样 0.1 + 每秒最多 3 条；本地环形缓冲 50 条
+     - 上报 window.__APP_ERROR_SINK__(item)；排障入口 window.__APP_DIAG__ */
+  (function (w) {
+    if (w.__APP_DIAG__) return;
+    var MAX = 50, RATE = 0.1, BURST = 3, SLOW = 3000, buf = [], sec = 0, sent = 0;
+    var ua = navigator.userAgent || '', L = location.href;
+    function push(lv, msg, st, url) {
+      var it = { ts: Date.now(), level: lv, message: String(msg == null ? '' : msg).slice(0, 600),
+        stack: st ? String(st).slice(0, 2000) : '', url: String(url || L), ua: ua };
+      buf.push(it);
+      if (buf.length > MAX) buf.shift();
+      return it;
+    }
+    function report(lv, msg, st, url) {
+      var it = push(lv, msg, st, url), t = Date.now();
+      if (t - sec >= 1000) { sec = t; sent = 0; }
+      if (sent++ >= BURST || Math.random() >= RATE) return it;
+      if (typeof w.__APP_ERROR_SINK__ === 'function') {
+        try { w.__APP_ERROR_SINK__(it); } catch (e) {}
+      }
+      return it;
+    }
+    function fmt(a) {
+      var m = [], s = '';
+      for (var i = 0; i < a.length; i++) {
+        var v = a[i];
+        if (v && typeof v === 'object' && v.stack) { s = s || v.stack; m.push(v.message || String(v)); }
+        else { try { m.push(typeof v === 'string' ? v : JSON.stringify(v)); } catch (e) { m.push(String(v)); } }
+      }
+      return [m.join(' '), s];
+    }
+    ['error', 'warn'].forEach(function (lv) {
+      var o = console[lv];
+      if (typeof o !== 'function') return;
+      console[lv] = function () {
+        o.apply(console, arguments);
+        try { var r = fmt(arguments); report(lv, r[0], r[1], L); } catch (e) {}
+      };
+    });
+    w.addEventListener('error', function (e) {
+      var t = e.target;
+      if (t && t !== w && (t.src || t.href)) {
+        return report('resource', 'failed to load ' + (t.tagName || ''), '', t.src || t.href);
+      }
+      report('error', e.message || 'unknown', e.error && e.error.stack, e.filename ? e.filename + ':' + e.lineno : '');
+    }, true);
+    w.addEventListener('unhandledrejection', function (e) {
+      var r = e.reason;
+      report('rejection', r && r.message ? r.message : String(r), r && r.stack, '');
+    }, true);
+    if (typeof PerformanceObserver === 'function') {
+      try {
+        new PerformanceObserver(function (list) {
+          list.getEntries().forEach(function (en) {
+            var st = en.responseStatus || 0, dt = Math.round(en.duration);
+            if (st >= 400 || (!st && en.duration > SLOW)) {
+              report('network', 'HTTP ' + st + ' ' + dt + 'ms ' + (en.initiatorType || ''), '', en.name);
+            } else if (en.duration > SLOW) {
+              report('slow', dt + 'ms ' + (en.initiatorType || ''), '', en.name);
             }
-          }
-          
-          // 检查普通JavaScript错误
-          if (shouldIgnoreError(errorMessage, errorSource)) {
-            event.preventDefault();
-            event.stopPropagation();
-            event.stopImmediatePropagation();
-            return false;
-          }
-        }, true); // 使用捕获阶段，更早拦截
-        
-        // 额外拦截：监听资源加载错误（更早阶段）
-        document.addEventListener('error', function(event) {
-          const target = event.target;
-          if (target && (target.tagName === 'SCRIPT' || target.tagName === 'LINK' || target.tagName === 'IMG')) {
-            const src = target.src || target.href || '';
-            if (shouldIgnoreError('', src)) {
-              event.preventDefault();
-              event.stopPropagation();
-              event.stopImmediatePropagation();
-              return false;
-            }
-          }
-        }, true);
-        
-        // 拦截unhandledrejection
-        window.addEventListener('unhandledrejection', function(event) {
-          const reason = event.reason?.message || event.reason?.toString() || '';
-          if (shouldIgnoreError(reason, '')) {
-            event.preventDefault();
-            event.stopPropagation();
-            return false;
-          }
-        }, true);
-        
-        // 拦截XMLHttpRequest（更早拦截网络请求）
-        const originalXHROpen = XMLHttpRequest.prototype.open;
-        const originalXHRSend = XMLHttpRequest.prototype.send;
-        XMLHttpRequest.prototype.open = function(method, url, ...rest) {
-          this._url = url;
-          if (shouldIgnoreError('', url)) {
-            // 标记为忽略的请求
-            this._shouldIgnore = true;
-          }
-          return originalXHROpen.apply(this, [method, url, ...rest]);
-        };
-        XMLHttpRequest.prototype.send = function(...args) {
-          if (this._shouldIgnore) {
-            // 对于应该忽略的请求，静默处理错误
-            this.addEventListener('error', function(e) {
-              e.stopPropagation();
-              e.preventDefault();
-            }, true);
-            this.addEventListener('loadend', function() {
-              // 静默处理
-            }, true);
-          }
-          return originalXHRSend.apply(this, args);
-        };
-        
-        // 拦截fetch请求（阻止网络错误显示在控制台）
-        const originalFetch = window.fetch;
-        window.fetch = function(...args) {
-          const url = args[0]?.toString() || '';
-          
-          // 如果是应该忽略的URL，静默处理
-          if (shouldIgnoreError('', url)) {
-            return originalFetch.apply(this, args).catch(error => {
-              // 完全静默忽略错误，不抛出，不记录
-              // 返回一个已拒绝但被忽略的Promise
-              return Promise.resolve(new Response(null, { 
-                status: 0, 
-                statusText: 'Ignored',
-                ok: false 
-              }));
-            });
-          }
-          
-          return originalFetch.apply(this, args);
-        };
-        
-        // XMLHttpRequest 拦截已在上面完成，这里不再重复
-      })();
+          });
+        }).observe({ type: 'resource', buffered: false });
+      } catch (e) {}
+    }
+    var d = { buffer: buf, flush: function () { var c = buf.slice(); buf.length = 0; return c; } };
+    try {
+      Object.freeze(d);
+      Object.defineProperty(w, '__APP_DIAG__', { value: d, enumerable: false, writable: false, configurable: false });
+    } catch (e) { w.__APP_DIAG__ = d; }
+  })(window);
     </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>

@@ -1,13 +1,11 @@
 // 同步前端菜单权限到数据库
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts"
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { getCorsHeaders, requireUser, requireRole } from '../_shared/auth.ts'
 
-const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-}
+async function handler(req: Request): Promise<Response> {
+  const corsHeaders = getCorsHeaders(req)
 
-serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders })
   }
@@ -23,6 +21,16 @@ serve(async (req) => {
         }
       }
     )
+
+    // ==================== 鉴权闸门：仅管理员可改写权限模板 ====================
+    const auth = await requireUser(req, supabaseAdmin)
+    if (!auth.ok) return auth.res
+
+    const roleCheck = requireRole(auth.user, ['admin', 'super_admin', 'system_admin'], {
+      resolvedRole: auth.role,
+      req,
+    })
+    if (!roleCheck.ok) return roleCheck.res
 
     // 获取前端传递的菜单列表
     const { menuKeys, functionKeys } = await req.json()
@@ -118,5 +126,10 @@ serve(async (req) => {
       { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     )
   }
-})
+}
+
+// Supabase 官方运行时：自起 HTTP 服务；被 dispatcher import 时只导出 handler
+if (import.meta.main) serve(handler)
+
+export default handler
 

@@ -1,5 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { corsHeaders } from '../_shared/cors.ts';
+import { getCorsHeaders, requireUser, requireRole } from '../_shared/auth.ts';
 
 console.log("bulk-link-logistics function initialized with new sorting logic");
 
@@ -10,21 +10,33 @@ interface LinkResult {
   error?: string;
 }
 
-Deno.serve(async (req) => {
+async function handler(req: Request): Promise<Response> {
+  const corsHeaders = getCorsHeaders(req);
+
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
 
   try {
-    const { scale_record_ids } = await req.json();
-    if (!Array.isArray(scale_record_ids) || scale_record_ids.length === 0) {
-      throw new Error("scale_record_ids must be a non-empty array");
-    }
-
     const supabaseAdmin = createClient(
       Deno.env.get('SUPABASE_URL') ?? '',
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
     );
+
+    // ==================== 鉴权闸门：仅管理员/运营可批量回写磅单 ====================
+    const auth = await requireUser(req, supabaseAdmin);
+    if (!auth.ok) return auth.res;
+
+    const roleCheck = requireRole(auth.user, ['admin', 'super_admin', 'system_admin', 'operator'], {
+      resolvedRole: auth.role,
+      req,
+    });
+    if (!roleCheck.ok) return roleCheck.res;
+
+    const { scale_record_ids } = await req.json();
+    if (!Array.isArray(scale_record_ids) || scale_record_ids.length === 0) {
+      throw new Error("scale_record_ids must be a non-empty array");
+    }
 
     const results: LinkResult[] = await Promise.all(
       scale_record_ids.map(async (id: string): Promise<LinkResult> => {
@@ -94,4 +106,9 @@ Deno.serve(async (req) => {
       status: 500,
     });
   }
-});
+}
+
+// Supabase 官方运行时（Deno 直接执行）：自起 HTTP 服务；被 dispatcher import 时只导出 handler
+if (import.meta.main) Deno.serve(handler);
+
+export default handler;
