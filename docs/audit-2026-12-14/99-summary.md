@@ -521,3 +521,21 @@ v_payable_amount := v_base_amount + (COALESCE(v_project_partners.profit_rate, 0)
 ---
 
 *报告生成：team-lead（主审）· 2026-12-14 · 基于 arch/sec/fin/db/qa 五角色分报告 + 主审代做前端审核 · 全部结论可追溯到 `file:line` 或实测命令输出*
+
+---
+
+## §9 生产库实测复核（2026-12-14 14:20 补记）
+
+以下 3 条经连生产库 `zkzylogistics` 实测，修正前文静态推断：
+
+| 原条目 | 实测结论 | 依据 |
+| --- | --- | --- |
+| P1-SEC-9「18 张表未启 RLS，含全部发票/收款明细」 | **不成立** | public 69 张表 RLS 全开（69/69）；`anon` 对任何表零 SELECT/INSERT/UPDATE/DELETE；anon 可执行函数仅 2/491 |
+| P1-DB-1「50 个 SECURITY DEFINER 未固定 search_path」 | **不成立** | 348 个 definer 函数 `proconfig` 为空者 0 个、无 `search_path=` 者 0 个、对 PUBLIC 开放者 0 个 |
+| P1-SEC-4「77 个 definer 函数对 authenticated 无守卫」 | **部分成立，已修复** | 312 个 authenticated 可 RPC 直达的 definer 函数中，276 有守卫、36 无守卫；36 中大部分是走 `get_current_driver_id()` 的正常自定界函数，真正高危为 12 个旧版资金/权限函数，已 `REVOKE EXECUTE FROM authenticated, anon` |
+
+**新增 P0（已修复）**：`pay_payment_request(text)` 等 12 个旧版资金/权限 RPC
+无任何守卫却对 `authenticated` 开放，任意登录账号可经
+`POST /rest/v1/rpc/pay_payment_request` 把已审批付款单置为已付并连带改写运单与
+合作方成本状态。详见 `fix/RESULT-2026-12-14.md`，迁移
+`supabase/migrations/202612141500_revoke_unguarded_legacy_rpc.sql`。

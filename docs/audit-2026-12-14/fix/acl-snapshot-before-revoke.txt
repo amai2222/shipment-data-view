@@ -1,0 +1,14 @@
+add_logistics_record_with_costs_v2(p_project_id uuid, p_chain_id uuid, p_driver_id uuid, p_project_name text, p_chain_name text, p_driver_name text, p_license_plate text, p_driver_phone text, p_loading_location text, p_unloading_location text, p_loading_date text, p_loading_weight numeric, p_transport_type text, p_loading_cost numeric, p_unloading_cost numeric, p_user_id uuid) :: acl=postgres=X/postgres;authenticated=X/postgres;service_role=X/postgres
+add_logistics_record_with_costs_v2(p_project_id uuid, p_project_name text, p_chain_id uuid, p_driver_id uuid, p_driver_name text, p_loading_location text, p_unloading_location text, p_loading_date text, p_loading_weight numeric, p_unloading_weight numeric, p_current_cost numeric, p_license_plate text, p_driver_phone text, p_transport_type text, p_extra_cost numeric, p_driver_payable_cost numeric, p_remarks text, p_unloading_date text) :: acl=postgres=X/postgres;authenticated=X/postgres;service_role=X/postgres
+auto_sync_admin_menu_permissions() :: acl=postgres=X/postgres;authenticated=X/postgres;service_role=X/postgres
+cancel_invoice_request(p_request_number text) :: acl=postgres=X/postgres;authenticated=X/postgres;service_role=X/postgres
+cancel_payment_request(p_request_id text) :: acl=postgres=X/postgres;authenticated=X/postgres;service_role=X/postgres
+complete_invoice_request_v2(p_request_number text, p_invoice_number text, p_invoice_date date) :: acl=postgres=X/postgres;authenticated=X/postgres;service_role=X/postgres
+db_usage(p_token text) :: acl=postgres=X/postgres;authenticated=X/postgres;service_role=X/postgres
+pay_payment_request(p_request_id text) :: acl=postgres=X/postgres;authenticated=X/postgres;service_role=X/postgres
+recalculate_costs_for_chain_safe_1120(p_project_id uuid, p_chain_id uuid, p_only_unpaid boolean) :: acl=postgres=X/postgres;authenticated=X/postgres;service_role=X/postgres
+rollback_payment_request_approval(p_request_id text) :: acl=postgres=X/postgres;authenticated=X/postgres;service_role=X/postgres
+rollback_payment_status_for_waybills(p_record_ids uuid[]) :: acl=postgres=X/postgres;authenticated=X/postgres;service_role=X/postgres
+sync_admin_permissions_smart() :: acl=postgres=X/postgres;authenticated=X/postgres;service_role=X/postgres
+sync_user_permissions_with_role() :: acl=postgres=X/postgres;authenticated=X/postgres;service_role=X/postgres
+sync_user_permissions_with_role(role_name text) :: acl=postgres=X/postgres;authenticated=X/postgres;service_role=X/postgres
