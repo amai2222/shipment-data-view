@@ -75,9 +75,11 @@ async function handler(req: Request): Promise<Response> {
 
     // 纵向越权防护：不允许删除权限高于或等于自己的用户
     const { data: targetAuthUser } = await supabaseAdmin.auth.admin.getUserById(userId)
+    // 目标角色只信服务端可控来源：app_metadata（仅 service_role 可写）优先，
+    // 其次 profiles.role（targetUser 来自上面的 profiles 查询，select('*') 含 role）。
+    // 不使用 user_metadata.role —— 用户可自行写入，会让纵向越权判定失真。
     const targetRole =
       (targetAuthUser?.user?.app_metadata?.role as string | undefined) ??
-      (targetAuthUser?.user?.user_metadata?.role as string | undefined) ??
       (targetUser.role as string | undefined) ??
       null
 

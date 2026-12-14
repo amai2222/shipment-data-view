@@ -37,3 +37,6 @@ assets/**/*workspaceStorage*
 # 工作区数据与CLI临时文件
 .workbuddy/
 supabase/.temp/
+
+# Deno 本地类型检查副产物（Edge Functions 在服务器以 --env-file 直接运行，不消费 lock）
+deno.lock

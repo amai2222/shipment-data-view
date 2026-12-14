@@ -25,7 +25,25 @@ export type AuthErrorCode = 'UNAUTHORIZED' | 'FORBIDDEN' | 'BAD_SIGNATURE'
 const DEFAULT_ALLOWED_ORIGINS = [
   'https://ynzkzy.325218.xyz',
   'https://zkzy.325218.xyz',
+  // Cloudflare Pages 生产域：与 zkzy / ynzkzy 指向同一份部署产物
+  'https://shipment-data-view.pages.dev',
 ]
+
+/**
+ * 后缀规则：命中则视为白名单。
+ * Cloudflare Pages 的每次预览部署域名形如
+ * https://<hash>.shipment-data-view.pages.dev，无法穷举，故按后缀放行。
+ */
+const DEFAULT_ALLOWED_ORIGIN_SUFFIXES = [
+  '.shipment-data-view.pages.dev',
+]
+
+/**
+ * 本地 / 内网开发地址：仅允许 http 协议 + 回环或私有网段，端口可选。
+ * 生产可用 ALLOW_DEV_ORIGINS=false 关闭（关闭后本地开发需自己配 ALLOWED_ORIGINS）。
+ */
+const DEV_ORIGIN_RE =
+  /^http:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})(?::\d{1,5})?$/
 
 /** 角色权重：数值越大权限越高，用于「不能删除/操作比自己权限高的人」 */
 const ROLE_WEIGHTS: Record<string, number> = {
@@ -44,13 +62,45 @@ const ROLE_WEIGHTS: Record<string, number> = {
 /**
  * 读取允许的 Origin 白名单（环境变量 ALLOWED_ORIGINS，逗号分隔）
  */
-function getAllowedOrigins(): string[] {
-  const raw = Deno.env.get('ALLOWED_ORIGINS') ?? ''
-  const list = raw
+function parseList(raw: string | undefined): string[] {
+  return (raw ?? '')
     .split(',')
-    .map((o) => o.trim())
+    .map((o) => o.trim().replace(/\/$/, ''))
     .filter(Boolean)
+}
+
+function getAllowedOrigins(): string[] {
+  const list = parseList(Deno.env.get('ALLOWED_ORIGINS'))
   return list.length > 0 ? list : DEFAULT_ALLOWED_ORIGINS
+}
+
+function getAllowedOriginSuffixes(): string[] {
+  const list = parseList(Deno.env.get('ALLOWED_ORIGIN_SUFFIXES'))
+  return list.length > 0 ? list : DEFAULT_ALLOWED_ORIGIN_SUFFIXES
+}
+
+/** 本地开发域是否放行（默认放行，可用 ALLOW_DEV_ORIGINS=false 关闭） */
+function devOriginsEnabled(): boolean {
+  return (Deno.env.get('ALLOW_DEV_ORIGINS') ?? 'true').toLowerCase() !== 'false'
+}
+
+/**
+ * 判断 Origin 是否属于白名单。
+ * 规则优先级：精确域 -> https 后缀域 -> 本地/内网 http 域。
+ * 后缀匹配强制要求 https，避免 http://evil-shipment-data-view.pages.dev 之类绕过。
+ */
+export function isAllowedOrigin(origin: string | null | undefined): boolean {
+  if (!origin) return false
+  const o = origin.trim().replace(/\/$/, '')
+  if (!o) return false
+  if (getAllowedOrigins().includes(o)) return true
+  if (o.startsWith('https://')) {
+    for (const s of getAllowedOriginSuffixes()) {
+      if (o.endsWith(s)) return true
+    }
+  }
+  if (devOriginsEnabled() && DEV_ORIGIN_RE.test(o)) return true
+  return false
 }
 
 /**
@@ -66,7 +116,10 @@ export function getCorsHeaders(req: Request | null): Record<string, string> {
   }
 
   const origin = req?.headers.get('Origin') ?? ''
-  if (origin && getAllowedOrigins().includes(origin)) {
+  // 仅在命中白名单时回显 Origin；非白名单不返回该头，浏览器侧直接拦截。
+  // 注意：不回 Access-Control-Allow-Credentials —— 前端用 Bearer token，
+  // 不需要跨域 cookie，开了反而扩大攻击面。
+  if (isAllowedOrigin(origin)) {
     headers['Access-Control-Allow-Origin'] = origin
   }
 
@@ -161,9 +214,14 @@ export async function requireUser(
   }
 
   const user = data.user
+  // 角色解析只信任服务端可控来源，按优先级：
+  //   1) app_metadata.role —— 仅 service_role 可写
+  //   2) user_roles 表
+  //   3) profiles.role 表
+  // 绝不使用 user_metadata.role：该字段登录用户可自行写入
+  // （supabase.auth.updateUser({ data: { role: 'admin' } })），是直接的提权通道。
   const role =
     (user.app_metadata?.role as string | undefined) ??
-    (user.user_metadata?.role as string | undefined) ??
     (await roleFromUserRoles(adminClient, user.id)) ??
     (await roleFromProfiles(adminClient, user.id)) ??
     null
@@ -180,10 +238,11 @@ export function requireRole(
   allowed: string[],
   opts?: { resolvedRole?: string | null; req?: Request | null },
 ): { ok: true } | { ok: false; res: Response } {
+  // 不使用 user_metadata.role（用户可自写）。resolvedRole 由调用方传入，
+  // 通常来自 requireUser 的 DB 查询结果，是首选来源。
   const role =
     opts?.resolvedRole ??
     (user.app_metadata?.role as string | undefined) ??
-    (user.user_metadata?.role as string | undefined) ??
     null
 
   if (!role || !allowed.includes(role)) {
