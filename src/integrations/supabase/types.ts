@@ -4287,6 +4287,19 @@ export type Database = {
       }
     }
     Views: {
+      profiles_directory: {
+        Row: {
+          created_at: string | null
+          full_name: string | null
+          id: string | null
+          is_active: boolean | null
+          role: Database["public"]["Enums"]["app_role"] | null
+          work_wechat_department: number[] | null
+          work_wechat_name: string | null
+          work_wechat_userid: string | null
+        }
+        Relationships: []
+      }
       logistics_records_status_summary: {
         Row: {
           auto_number: string | null

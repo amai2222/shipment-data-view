@@ -61,7 +61,6 @@ interface Driver {
 interface FleetManager {
   id: string;
   full_name: string;
-  email: string;
   driver_count: number;
 }
 
@@ -129,25 +128,44 @@ export default function FleetManagement() {
   };
 
   const loadDrivers = async () => {
+    // 不再用 embed 语法 fleet_manager:profiles!fleet_manager_id(full_name)：
+    // profiles 的 SELECT 已收窄为「本人或内部角色」，非内部角色走内嵌关联会拿到 null。
+    // 改为直查名录视图再本地拼装——视图只含 id/full_name，不受 profiles 行级策略影响。
     const { data, error } = await supabase
       .from('internal_drivers')
       .select(`
         id,
         name,
         phone,
-        fleet_manager_id,
-        fleet_manager:profiles!fleet_manager_id(full_name)
+        fleet_manager_id
       `)
       .order('name');
     
     if (error) throw error;
     
-    const processedDrivers = (data || []).map((d: any) => ({
+    const fmIds = Array.from(new Set(
+      (data ?? [])
+        .map((d) => d.fleet_manager_id)
+        .filter((v): v is string => Boolean(v))
+    ));
+    
+    let fmNameMap = new Map<string, string>();
+    if (fmIds.length > 0) {
+      const { data: fmRows } = await supabase
+        .from('profiles_directory')
+        .select('id, full_name')
+        .in('id', fmIds);
+      fmNameMap = new Map(
+        (fmRows ?? []).flatMap((r) => (r.id ? [[r.id, r.full_name ?? ''] as [string, string]] : []))
+      );
+    }
+    
+    const processedDrivers = (data ?? []).map((d) => ({
       id: d.id,
       name: d.name,
       phone: d.phone,
       fleet_manager_id: d.fleet_manager_id,
-      fleet_manager_name: d.fleet_manager?.full_name || null,
+      fleet_manager_name: d.fleet_manager_id ? (fmNameMap.get(d.fleet_manager_id) ?? null) : null,
       primary_vehicle: null
     }));
     
@@ -155,9 +173,11 @@ export default function FleetManagement() {
   };
 
   const loadFleetManagers = async () => {
+    // 走 profiles_directory 而非 profiles：名录视图只暴露 id/full_name/role 等非敏感列，
+    // profiles 的 SELECT 已收窄为「本人或内部角色」，非内部角色直读会被 RLS 过滤成 0 行。
     const { data, error } = await supabase
-      .from('profiles')
-      .select('id, full_name, email')
+      .from('profiles_directory')
+      .select('id, full_name')
       .eq('role', 'fleet_manager')
       .order('full_name');
     
@@ -174,7 +194,6 @@ export default function FleetManagement() {
         return {
           id: fm.id,
           full_name: fm.full_name,
-          email: fm.email,
           driver_count: count || 0
         };
       })
@@ -393,7 +412,7 @@ export default function FleetManagement() {
                 </CardHeader>
                 <CardContent>
                   <div className="space-y-2">
-                    <div className="text-sm text-muted-foreground">{fm.email}</div>
+                    <div className="text-sm text-muted-foreground">车队长</div>
                     <Badge variant="secondary">
                       管理 {fm.driver_count} 个司机
                     </Badge>
